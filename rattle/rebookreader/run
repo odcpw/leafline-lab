@@ -4,8 +4,8 @@ set -eu
 base=$(cd -- "$(dirname -- "$0")" && pwd)
 variant=${REBOOKREADER_VARIANT:-suite}
 case "$variant" in
-    suite|scalar|original) ;;
-    *) echo "Choose REBOOKREADER_VARIANT=suite, scalar or original" >&2; exit 2 ;;
+    suite|original) ;;
+    *) echo "Choose REBOOKREADER_VARIANT=suite or original" >&2; exit 2 ;;
 esac
 reader="$base/build/bin/$variant/rebookreader"
 if [[ ! -x $reader ]]; then

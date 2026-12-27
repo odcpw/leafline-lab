@@ -1,6 +1,6 @@
 //! Literal, case-insensitive find in reading order, as in febookreader's Find panel.
 
-use crate::kernels;
+use crate::backend;
 use crate::model::{Book, Mark, Position};
 
 // A representative for Unicode simple case equivalence, not full lowercasing.
@@ -45,50 +45,6 @@ fn fold(text: &str, ascii_only: bool, out: &mut String) -> bool {
     shifted
 }
 
-// KMP prefix lengths keep near-misses linear even in a long repeated passage.
-fn advance(needle: &[u8], links: &[usize], mut matched: usize, byte: u8) -> usize {
-    while matched > 0 && needle[matched] != byte {
-        matched = links[matched - 1];
-    }
-    if needle[matched] == byte {
-        matched + 1
-    } else {
-        0
-    }
-}
-
-fn prefixes(needle: &[u8]) -> Vec<usize> {
-    let mut links = Vec::with_capacity(needle.len());
-    links.push(0usize);
-    let mut matched = 0usize;
-    for i in 1..needle.len() {
-        matched = advance(needle, links.as_slice(), matched, needle[i]);
-        links.push(matched);
-    }
-    links
-}
-
-fn next_match(text: &[u8], needle: &[u8], links: &[usize]) -> Option<usize> {
-    let mut i = 0usize;
-    let mut matched = 0usize;
-    while i < text.len() {
-        if matched == 0 {
-            i += kernels::find(&text[i..], needle[0]);
-            if i == text.len() {
-                return None;
-            }
-            matched = 1;
-        } else {
-            matched = advance(needle, links, matched, text[i]);
-        }
-        i += 1;
-        if matched == needle.len() {
-            return Some(i - matched);
-        }
-    }
-    None
-}
-
 fn excerpt(text: &str, at: usize) -> String {
     // panel::excerpt includes the 19th preceding scalar and 94 from the hit.
     let lo = match text[..at].char_indices().nth_back(18) {
@@ -121,7 +77,7 @@ pub fn search(book: &Book, query: &str, limit: usize) -> Vec<Mark> {
     let mut pattern = String::new();
     fold(q, false, &mut pattern);
     let needle = pattern.as_bytes();
-    let links = prefixes(needle);
+    let links = backend::prefixes(needle);
     // Only long s and the Kelvin sign can fold from non-ASCII into ASCII.
     let ascii_only = needle.is_ascii() && !needle.contains(&b's') && !needle.contains(&b'k');
     let mut buffer = String::new();
@@ -130,11 +86,10 @@ pub fn search(book: &Book, query: &str, limit: usize) -> Vec<Mark> {
             let text = b.text.as_str();
             let shifted = fold(text, ascii_only, &mut buffer);
             let folded = buffer.as_str();
-            let bytes = folded.as_bytes();
             let mut start = 0usize;
             let mut previous = 0usize;
             let mut byte = 0usize;
-            while let Some(offset) = next_match(&bytes[start..], needle, links.as_slice()) {
+            while let Some(offset) = backend::next_match(&folded[start..], pattern.as_str(), links.as_slice()) {
                 let at = start + offset;
                 if shifted {
                     // Equal scalar counts, possibly unequal byte widths. Walk only

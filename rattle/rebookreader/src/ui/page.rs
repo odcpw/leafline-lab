@@ -79,6 +79,7 @@ fn sidebar(
     width: usize,
     strip_height: usize,
     marks: usize,
+    cover_rows: usize,
 ) {
     let bar = Line {
         x: 0,
@@ -107,7 +108,11 @@ fn sidebar(
             }
         }
     }
-    let y = strip_height + 1;
+    let y = strip_height + 1 + if book.cover.is_empty() {
+        0
+    } else {
+        cover_rows
+    };
     let mut byline = y + 1;
     if split > 0 {
         f.label(Line { y, ..inner }, Ink::Title, &title[..split]);
@@ -337,7 +342,7 @@ pub(super) fn draw(f: &mut Frame, s: &Screen, lib: &Library, idx: usize, book: &
         return;
     };
     let entry = &lib.entries[idx];
-    let rows = flow::layout(book, s.pos.chapter, width, height, prefs);
+    let rows = flow::layout(book, s.pos.chapter, width, s.graphics_height(prefs), prefs);
     let first = if rows.is_empty() {
         0
     } else {
@@ -372,7 +377,7 @@ pub(super) fn draw(f: &mut Frame, s: &Screen, lib: &Library, idx: usize, book: &
         );
     }
     if rail > 0 {
-        sidebar(f, s, book, rail, strip_height, entry.bookmarks.len());
+        sidebar(f, s, book, rail, strip_height, entry.bookmarks.len(), s.cover_rows(prefs));
     }
     header(f, area, book, s.pos.chapter, rail > 0, tall);
     let mut has_picture = false;
@@ -386,6 +391,17 @@ pub(super) fn draw(f: &mut Frame, s: &Screen, lib: &Library, idx: usize, book: &
             ..area
         };
         if let Some(index) = row.image {
+            let available = (end - i - 1).min(flow::plate_rows(s.graphics_height(prefs)));
+            if !has_picture && available > 0 && index < 256 {
+                f.plate = Some(crate::preview::Slot {
+                    index: Some(index),
+                    inline: true,
+                    left: x,
+                    top: line.y + 1,
+                    cols: width,
+                    rows: available,
+                });
+            }
             has_picture = true;
             f.label(line, Ink::Key, "i  ");
             let mut caption = "Illustration";

@@ -759,6 +759,25 @@ impl Plane {
     }
 }
 
+// Decode a centered 4:2:0 chroma row. Each pair of luma rows shares the
+// same central chroma row, but interpolates vertically in opposite directions.
+fn expand_chroma(plane: &Plane, y: usize, dest: &mut [u8]) {
+    let row = y / 2;
+    let adj = if y % 2 == 0 {
+        row.saturating_sub(1)
+    } else {
+        (row + 1).min(plane.height - 1)
+    };
+    let pitch = plane.stride * 8;
+    let near = row * pitch;
+    let far = adj * pitch;
+    crate::backend::chroma(
+        &plane.pixels[near..near + plane.width],
+        &plane.pixels[far..far + plane.width],
+        dest,
+    );
+}
+
 fn render(f: &mut Frame, jfif: bool, adobe: u8) -> Checked<Vec<u8>> {
     if f.planes.is_empty() {
         return Err("Missing JPEG frame");
@@ -779,22 +798,38 @@ fn render(f: &mut Frame, jfif: bool, adobe: u8) -> Checked<Vec<u8>> {
     if rgba.try_reserve_exact(4 * f.width * f.height).is_err() {
         return Err("Cannot allocate JPEG output");
     }
-    // Full-resolution YCbCr needs no per-pixel chroma interpolation or division.
-    // Slice off the MCU padding of each row. Keep the old paths for real RGB,
-    // greyscale, chroma subsampling and all nontrivial spatial conversions.
-    if !gray && !rgb && planes.len() == 3
-        && planes.iter().all(|p| p.sx == 1 && p.sy == 1 && p.width == f.width && p.height == f.height)
-    {
+    // Feed both 4:4:4 and 4:2:0 into the same fixed-point conversion.
+    // Keep the general sampler for true RGB, grayscale, narrow and other
+    // subsampling factors. MCU padding is never part of the active row.
+    let yuv = !gray && !rgb && planes.len() == 3;
+    let full = yuv && planes.iter().all(|p| {
+        p.sx == 1 && p.sy == 1 && p.width == f.width && p.height == f.height
+    });
+    let half_size = yuv && planes[0].sx == 1 && planes[0].sy == 1
+        && planes[0].width == f.width && planes[0].height == f.height
+        && planes[1..].iter().all(|p| {
+            p.sx == 2 && p.sy == 2 && p.width > 2
+                && p.width == (f.width + 1) / 2 && p.height == (f.height + 1) / 2
+        });
+    if full || half_size {
         let width = f.width;
+        let n = if half_size { width } else { 0 };
+        let mut ubuf = vec![0u8; n];
+        let mut vbuf = vec![0u8; n];
         rgba.resize(4 * width * f.height, 0);
         for row in 0..f.height {
             let dest = &mut rgba[4 * row * width..4 * (row + 1) * width];
             let l = row * planes[0].stride * 8;
-            let u = row * planes[1].stride * 8;
-            let v = row * planes[2].stride * 8;
             let ys = &planes[0].pixels[l..l + width];
-            let us = &planes[1].pixels[u..u + width];
-            let vs = &planes[2].pixels[v..v + width];
+            let (us, vs) = if half_size {
+                expand_chroma(&planes[1], row, &mut ubuf);
+                expand_chroma(&planes[2], row, &mut vbuf);
+                (ubuf.as_slice(), vbuf.as_slice())
+            } else {
+                let u = row * planes[1].stride * 8;
+                let v = row * planes[2].stride * 8;
+                (&planes[1].pixels[u..u + width], &planes[2].pixels[v..v + width])
+            };
             let mut x = 0usize;
             use std::simd::{Simd, ToBytes};
             use std::simd::cmp::SimdOrd;

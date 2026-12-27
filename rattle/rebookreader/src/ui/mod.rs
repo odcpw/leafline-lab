@@ -5,6 +5,7 @@ mod page;
 mod panel;
 
 use crate::flow;
+use crate::preview::Slot;
 use crate::model::{Book, Library, Mode, Screen};
 use std::fmt::Write;
 
@@ -129,6 +130,7 @@ impl Line {
 }
 
 struct Frame {
+    plate: Option<Slot>,
     colors: Palette,
     out: String,
 }
@@ -205,8 +207,9 @@ fn window(index: usize, count: usize, capacity: usize) -> usize {
         .min(count.saturating_sub(capacity))
 }
 
-pub fn render(s: &Screen, lib: &Library, idx: usize, book: &Book) -> String {
+pub fn render(s: &Screen, lib: &Library, idx: usize, book: &Book) -> (String, Option<Slot>) {
     let mut f = Frame {
+        plate: None,
         colors: palette(lib.settings.theme),
         out: String::from("\x1b[H"),
     };
@@ -228,8 +231,8 @@ pub fn render(s: &Screen, lib: &Library, idx: usize, book: &Book) -> String {
     } else if s.mode == Mode::Read || s.mode == Mode::Cover {
         page::draw(&mut f, s, lib, idx, book);
     } else {
-        panel::draw(&mut f, s, book);
+        panel::draw(&mut f, s, book, lib);
     }
     f.out.push_str("\x1b[0m");
-    f.out
+    (f.out, f.plate)
 }

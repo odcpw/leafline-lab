@@ -56,6 +56,7 @@ pub struct Screen {
     pub matches: Vec<Position>,
     pub match_idx: usize,
     pub from_shelf: bool,
+    pub graphics: bool,
 }
 impl Screen {
     pub fn new(pos: Position, width: usize, height: usize) -> Self {
@@ -77,6 +78,7 @@ impl Screen {
             matches: Vec::new(),
             match_idx: 0,
             from_shelf: false,
+            graphics: false,
         }
     }
     // Same body rectangle as Leafline; keys, progress and rendering must agree.
@@ -101,6 +103,16 @@ impl Screen {
             1
         };
         strip + if self.height >= 21 { 5 } else { 3 }
+    }
+    pub fn graphics_height(&self, options: &Settings) -> usize {
+        if self.graphics { self.rows(options) } else { 0 }
+    }
+    pub fn cover_rows(&self, options: &Settings) -> usize {
+        if self.graphics && self.sidebar(options) > 0 {
+            if self.height >= 26 { 8 } else { self.height.saturating_sub(18).min(5) }
+        } else {
+            0
+        }
     }
     pub fn rows(&self, options: &Settings) -> usize {
         self.height.saturating_sub(2 + self.top(options)).max(1)

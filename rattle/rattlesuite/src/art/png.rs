@@ -2,7 +2,7 @@
 //! expected scanline budget, reconstruct filters, then scatter Adam7 passes.
 
 use super::{Image, MAX_BYTES, valid_size};
-use inflate::inflate;
+use crate::backend;
 
 fn be32(b: &[u8], i: usize) -> u32 {
     u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
@@ -29,7 +29,7 @@ fn crc(table: &[u32; 256], data: &[u8]) -> u32 {
 }
 
 // At most 5552 bytes per reduction keeps the second sum within a u32.
-fn adler(seed: u32, data: &[u8]) -> u32 {
+pub(crate) fn adler(seed: u32, data: &[u8]) -> u32 {
     let mut a = seed & 65535;
     let mut b = seed >> 16;
     for part in data.chunks(5552) {
@@ -41,25 +41,6 @@ fn adler(seed: u32, data: &[u8]) -> u32 {
         b %= 65521;
     }
     (b << 16) | a
-}
-
-fn unpack(z: Vec<u8>, size: usize) -> Option<Vec<u8>> {
-    if z.len() < 8
-        || z[0] & 15 != 8
-        || z[0] > 120
-        || z[1] & 32 != 0
-        || (z[0] as usize * 256 + z[1] as usize) % 31 != 0
-        || size > MAX_BYTES
-    {
-        return None;
-    }
-    let end = z.len() - 4;
-    let mut data = vec![0u8; size];
-    let (written, read) = inflate(&z[2..end], &mut data).ok()?;
-    if read != end - 2 || written != size || adler(1, &data) != be32(&z, end) {
-        return None;
-    }
-    Some(data)
 }
 
 struct Header {
@@ -100,6 +81,19 @@ fn header(b: &[u8]) -> Option<Header> {
         channels,
         interlace: b[12] == 1,
     })
+}
+
+// Called only after full decode has checked signature, lengths, CRCs,
+// decompressed size, filters and checksum. IHDR always occupies 25 bytes.
+pub(super) fn simple(bytes: &[u8]) -> bool {
+    let mut i = 33;
+    while i + 12 < bytes.len() {
+        if &bytes[i + 4..i + 8] != b"IDAT" {
+            return false;
+        }
+        i += be32(bytes, i) as usize + 12;
+    }
+    i + 12 == bytes.len()
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Option<Image> {
@@ -309,7 +303,7 @@ fn reconstruct(head: &Header, palette: &[u8], key: &[u8], z: Vec<u8>) -> Option<
         }
     }
     // Consume the compressed buffer before allocating the RGBA image.
-    let mut data = unpack(z, size)?;
+    let mut data = backend::unpack(z, size, MAX_BYTES)?;
     let mut pixels = vec![0u8; 4 * head.w * head.h];
     let mut pos = 0;
     for &(x, y, dx, dy) in passes {
@@ -322,10 +316,27 @@ fn reconstruct(head: &Header, palette: &[u8], key: &[u8], z: Vec<u8>) -> Option<
         while row < head.h {
             unfilter(&mut data, pos, size, (bits + 7) / 8, row == y)?;
             let line = &data[pos + 1..pos + 1 + size];
-            for col in 0..cols {
-                let i = 4 * (row * head.w + x + col * dx);
-                let color = pixel(head, line, col, palette, key)?;
-                pixels[i..i + 4].copy_from_slice(&color);
+            // For truecolor rows without a transparency key, an 8-bit
+            // sample is already the final channel value. Skip the generic
+            // bit unpacking, scaling and scattered Adam7 writes.
+            if dx == 1 && head.depth == 8 && key.is_empty()
+                && (head.kind == 2 || head.kind == 6)
+            {
+                let start = 4 * (row * head.w + x);
+                let dest = &mut pixels[start..start + cols * 4];
+                if head.kind == 6 {
+                    dest.copy_from_slice(line);
+                } else {
+                    for (i, rgb) in line.chunks(3).enumerate() {
+                        dest[4 * i..4 * i + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+                    }
+                }
+            } else {
+                for col in 0..cols {
+                    let i = 4 * (row * head.w + x + col * dx);
+                    let color = pixel(head, line, col, palette, key)?;
+                    pixels[i..i + 4].copy_from_slice(&color);
+                }
             }
             pos += size + 1;
             row += dy;

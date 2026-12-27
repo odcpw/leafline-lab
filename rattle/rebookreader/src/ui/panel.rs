@@ -1,6 +1,6 @@
 use super::{Frame, Ink, Line, Paper, safe, window};
 use crate::flow;
-use crate::model::{Book, Mark, Mode, Screen};
+use crate::model::{Book, Library, Mark, Mode, Screen};
 
 fn title(mode: Mode) -> &'static str {
     match mode {
@@ -197,7 +197,7 @@ fn detail<'a>(mode: Mode, item: &'a Mark, book: &'a Book) -> &'a str {
     ""
 }
 
-fn entries(f: &mut Frame, area: Line, height: usize, s: &Screen, book: &Book) {
+fn entries(f: &mut Frame, area: Line, height: usize, s: &Screen, book: &Book, lib: &Library) {
     if s.items.is_empty() {
         f.label(area, Ink::Muted, empty(s));
         return;
@@ -233,7 +233,20 @@ fn entries(f: &mut Frame, area: Line, height: usize, s: &Screen, book: &Book) {
                 y: text.y + 1,
                 ..text
             };
-            if s.mode == Mode::Shelf || s.mode == Mode::AllSearch {
+            if s.mode == Mode::AllSearch {
+                // Keep the full result line for the passage. A long book
+                // title must not push the matching text off the screen.
+                let mut title = "";
+                for entry in &lib.entries {
+                    if entry.path == item.note && !entry.hidden {
+                        title = entry.title.as_str();
+                        break;
+                    }
+                }
+                let path = tail(secondary, text.width / 2);
+                let room = f.badge(second, Ink::Muted, &path, 10);
+                f.label(room, Ink::Muted, title);
+            } else if s.mode == Mode::Shelf {
                 f.label(second, Ink::Muted, &tail(secondary, text.width));
             } else {
                 f.label(second, Ink::Muted, secondary);
@@ -254,7 +267,7 @@ fn entries(f: &mut Frame, area: Line, height: usize, s: &Screen, book: &Book) {
     }
 }
 
-pub(super) fn draw(f: &mut Frame, s: &Screen, book: &Book) {
+pub(super) fn draw(f: &mut Frame, s: &Screen, book: &Book, lib: &Library) {
     let width = if s.width >= 88 {
         (s.width - 8).min(83)
     } else {
@@ -329,7 +342,7 @@ pub(super) fn draw(f: &mut Frame, s: &Screen, book: &Book) {
             "Type a local EPUB or TXT path, including spaces.",
         ),
         Mode::Note => editor(f, area, rows, &s.query),
-        _ => entries(f, area, rows, s, book),
+        _ => entries(f, area, rows, s, book, lib),
     }
     if !s.message.is_empty() {
         f.label(foot, Ink::Key, &s.message);

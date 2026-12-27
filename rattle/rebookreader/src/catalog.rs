@@ -177,19 +177,20 @@ pub fn cover_bytes(opened: &OpenBook, member: &str) -> Result<Vec<u8>, String> {
     archive.read(member)
 }
 
-pub fn thumbnail(opened: &OpenBook) -> Result<String, String> {
+pub fn thumbnail(opened: &OpenBook, rail: bool) -> Result<(String, Option<art::Picture>), String> {
     if opened.book.cover.is_empty() {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     }
     let bytes = cover_bytes(opened, &opened.book.cover)?;
     let dir = format!("{}/shelf", directory(true)?);
     let path = format!("{dir}/{}.png", tag(&bytes));
     if let Ok(meta) = fs::symlink_metadata(path.as_str()) {
         if meta.is_file() && meta.len() > 32 {
-            return Ok(path);
+            let side = if rail { art::covers(&bytes, false, true)?.1 } else { None };
+            return Ok((path, side));
         }
     }
-    let pixels = art::thumbnail(&bytes, 170, 260)?;
+    let (pixels, side) = art::covers(&bytes, true, rail)?;
     fs::create_dir_all(dir.as_str())
         .map_err(|_| "Cannot create thumbnail directory".to_string())?;
     let tmp = format!("{path}.{}.tmp", std::process::id());
@@ -205,12 +206,12 @@ pub fn thumbnail(opened: &OpenBook) -> Result<String, String> {
         let _ = fs::remove_file(tmp.as_str());
         return Err("Cannot publish thumbnail".to_string());
     }
-    Ok(path)
+    Ok((path, side))
 }
 
 pub fn inspect(path: &str) -> Result<(), String> {
     let opened = open(&canonical(path)?)?;
-    let cover = thumbnail(&opened).unwrap_or_default();
+    let cover = thumbnail(&opened, false).map(|v| v.0).unwrap_or_default();
     let b = &opened.book;
     println!(
         "{{\"title\":{},\"author\":{},\"description\":{},\"cover_path\":{}}}",
@@ -247,7 +248,6 @@ pub fn all_search(lib: &Library, idx: usize, current: &Book, query: &str) -> (Ve
             }
         };
         for mut hit in hits {
-            hit.text = format!("{} · {}", entry.title, hit.text);
             hit.note = entry.path.clone();
             found.push(hit);
         }

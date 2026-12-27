@@ -2,7 +2,7 @@
 //! resources are resolved here. Decoders return straight-alpha RGBA pixels.
 
 mod gif;
-mod png;
+pub(crate) mod png;
 mod svg;
 
 const MAX_BYTES: usize = 67_108_864;
@@ -33,11 +33,9 @@ fn raster(bytes: &[u8]) -> Option<Image> {
     }
 }
 
-/// Fit into the requested rectangle, rounding the shorter side to the nearest
-/// pixel. As with the shelf thumbnail, a small source may be enlarged.
-pub fn thumbnail(bytes: &[u8], width: usize, height: usize) -> Result<Vec<u8>, String> {
-    if !valid_size(width, height) || bytes.len() > MAX_BYTES {
-        return Err(String::from("Image exceeds size limits or has empty bounds"));
+fn decode(bytes: &[u8]) -> Result<Image, String> {
+    if bytes.len() > MAX_BYTES {
+        return Err(String::from("Image exceeds size limits"));
     }
     let picture =
         if bytes.starts_with(b"\x89PNG") || bytes.starts_with(b"\xff\xd8") || bytes.starts_with(b"GIF") {
@@ -45,18 +43,67 @@ pub fn thumbnail(bytes: &[u8], width: usize, height: usize) -> Result<Vec<u8>, S
         } else {
             svg::decode(bytes)
         };
-    let image = picture.ok_or(String::from(
+    picture.ok_or(String::from(
         "Invalid or unsupported image (PNG, JPEG, GIF or static SVG expected)",
-    ))?;
+    ))
+}
+
+pub type Picture = (usize, usize, Vec<u8>);
+
+/// Keep the original resolution until the longest side exceeds 1800 pixels.
+/// A validated PNG with just IHDR, IDAT and IEND can keep its deflated rows.
+/// Never forward ancillary chunks, metadata, animated frames or an SVG.
+pub fn plate(bytes: &[u8]) -> Result<Picture, String> {
+    let mut image = decode(bytes)?;
+    let edge = image.w.max(image.h);
+    if edge > 1800 {
+        let w = ((image.w * 1800 + edge / 2) / edge).max(1);
+        let h = ((image.h * 1800 + edge / 2) / edge).max(1);
+        image = scale(&image, w, h);
+    } else if bytes.len() <= 4 * image.w * image.h
+        && bytes.starts_with(b"\x89PNG\r\n\x1a\n") && png::simple(bytes)
+    {
+        return Ok((image.w, image.h, bytes.to_vec()));
+    }
+    Ok((image.w, image.h, png::encode(&image)))
+}
+
+/// Return a PNG scaled to an arbitrary bounded rectangle.
+pub fn thumbnail(bytes: &[u8], width: usize, height: usize) -> Result<Vec<u8>, String> {
+    if !valid_size(width, height) {
+        return Err(String::from("Image exceeds size limits or has empty bounds"));
+    }
+    let image = decode(bytes)?;
+    Ok(fit(&image, width, height).2)
+}
+
+/// Decode only once when a first launch needs both shelf and rail images.
+pub fn covers(bytes: &[u8], shelf: bool, rail: bool) -> Result<(Vec<u8>, Option<Picture>), String> {
+    let image = decode(bytes)?;
+    let thumb = if shelf {
+        fit(&image, 170, 260).2
+    } else {
+        Vec::new()
+    };
+    let side = if rail {
+        Some(fit(&image, 256.min(image.w), 384.min(image.h)))
+    } else {
+        None
+    };
+    Ok((thumb, side))
+}
+
+/// Fit into the requested rectangle, rounding to the nearest pixel.
+fn fit(image: &Image, width: usize, height: usize) -> Picture {
     let (w, h) = if width * image.h <= height * image.w {
         (width, ((width * image.h + image.w / 2) / image.w).max(1))
     } else {
         (((height * image.w + image.h / 2) / image.h).max(1), height)
     };
     if w == image.w && h == image.h {
-        Ok(png::encode(&image))
+        (w, h, png::encode(image))
     } else {
-        Ok(png::encode(&scale(&image, w, h)))
+        (w, h, png::encode(&scale(image, w, h)))
     }
 }
 

@@ -203,14 +203,46 @@ fn wrap(
     }
 }
 
-/// Lay out the entire chapter. Like the source reader's non-graphics path,
-/// each picture occupies one indivisible caption row. Viewport height applies
-/// when paging the result, not when wrapping text or reserving captions.
+pub fn plate_rows(height: usize) -> usize {
+    height * 2 / 3
+}
+
+// Start a new page before a plate that cannot fit. Otherwise a partial
+// picture at the bottom followed by skipped gap rows would lose the image.
+// Limit extra rows to 256 plates per chapter, leaving captions beyond that.
+fn place(rows: Vec<Row>, height: usize) -> Vec<Row> {
+    let count = plate_rows(height);
+    let mut result = Vec::with_capacity(rows.len());
+    let mut used = 0;
+    for row in rows {
+        if used == 0 && row.gap {
+            result.push(row);
+            continue;
+        }
+        let image = row.image.unwrap_or(256) < 256;
+        if image && used + count + 1 > height {
+            gap(&mut result, row.pos, height - used);
+            used = 0;
+        }
+        result.push(row);
+        used += 1;
+        if image {
+            gap(&mut result, row.pos, count);
+            used += count;
+        }
+        if used == height {
+            used = 0;
+        }
+    }
+    result
+}
+
+/// A zero graphics height keeps the text-only caption path.
 pub fn layout(
     book: &Book,
     chapter: usize,
     cols: usize,
-    _rows: usize,
+    graphics_height: usize,
     settings: &Settings,
 ) -> Vec<Row> {
     let mut out = Vec::new();
@@ -280,7 +312,11 @@ pub fn layout(
             wrap(&mut out, &text[pos.byte..], pos, b.heading, width, settings);
         }
     }
-    out
+    if graphics_height > 1 && !pictures.is_empty() {
+        place(out, graphics_height.min(256))
+    } else {
+        out
+    }
 }
 
 /// Upper bound by source coordinates. Leading and trailing spacing rows never

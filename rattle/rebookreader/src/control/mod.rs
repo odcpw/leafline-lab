@@ -65,7 +65,7 @@ fn layout(s: &Screen, book: &Book, opt: &Settings, chapter: usize) -> Vec<Row> {
     if chapter >= book.chapters.len() {
         return Vec::new();
     }
-    flow::layout(book, chapter, s.cols(opt), s.rows(opt), opt)
+    flow::layout(book, chapter, s.cols(opt), s.graphics_height(opt), opt)
 }
 
 // Gaps consume height inside a page but cannot be the anchor of a new page.
@@ -452,9 +452,10 @@ fn shelf_hint(s: &mut Screen) {
         4 => "Finished",
         _ => "All books",
     };
+    let count = s.items.len();
+    let unit = if count == 1 { "book" } else { "books" };
     s.message = format!(
-        "{} · Tab collections · / filter · i details · Del hide · r rescan · o open",
-        title
+        "{title} · {count} {unit} · Tab collections · / filter · i details · Del hide · r rescan · o open"
     );
 }
 

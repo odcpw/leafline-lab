@@ -1,6 +1,6 @@
 # rattlesuite
 
-A Rattle library for local EPUB and plain-text applications. `src/lib.rt` selects Rattle's Rust dialect for the library. The `.rs` modules compile with Rattle and share no code or binary dependencies with the Rust reader. `kernels/` is a smaller Rattle crate with an AnTT specification for the first matching byte in a slice.
+A Rattle library for local EPUB and plain-text applications. `src/lib.rt` selects Rattle's Rust dialect for the library. The `.rs` modules compile with Rattle and produce native binaries without linking any Rust reader code. `kernels/` is a smaller Rattle crate with an AnTT specification for the first matching byte in a slice.
 
 ## Reusing the library
 
@@ -25,17 +25,19 @@ The caller owns file selection, size limits before reading, storage and renderin
 | Read markup | `xml::scan`, `paths::resolve` | Bounded parser for EPUB markup and relative paths. No external URI resolution or entity loading. |
 | Lay out text | `flow::layout`, `cells`, `clip` | Grapheme-aware terminal wrapping and byte-to-row positions. Unicode 17 tables carry the Unicode License in `src/flow/unicode_data.rs`. |
 | Find text | `find::search` | Reading order, explicit result limit, shared byte search kernel. |
-| Make a thumbnail | `art::thumbnail` | Encodes a PNG preserving aspect ratio. Accepts JPEG, PNG, first-frame GIF and a static subset of SVG. |
+| Prepare artwork | `art::covers`, `art::plate` | Optionally generate shelf and rail PNGs in one decode or return a plate capped at 1,800 pixels per side. Accepts JPEG, PNG, first-frame GIF and a static subset of SVG. |
 | Read JPEG pixels | `jpeg::decode` | 8-bit baseline and progressive Huffman JPEG, returning width, height and RGBA. No EXIF orientation or ICC management. |
 
 The archive accepts at most 16,384 entries, 8 MiB per uncompressed member and 64 MiB total expanded content. Thumbnail decoding limits dimensions to 8,192 per axis and 16 million pixels. SVG supports embedded raster images, simple filled paths, rectangles, rounded corners, circles, ellipses, polygons and polylines. Single-line text uses built-in 5×7 glyphs for Latin letters, Greek capitals, digits and punctuation, with boxes for unsupported glyphs. Full typography, transforms, masks, strokes, gradients and general CSS are outside this renderer.
 
 ## What the experiment isolates
 
-The historical reader already included custom EPUB parsing and image decoding. The current library separates that engine from the application. The two current applications share every source file, verification settings and API. Their library sources differ in three places.
+The pinned Rattle distribution has no complete EPUB or image codec library. Both builds share the archive parser, XML scanner, text layout, Unicode case folding, JPEG entropy decoder and inverse transform, eight-lane YCbCr conversion, SVG placement, PNG pixel reconstruction and thumbnail filters. ZIP members use the same upstream raw DEFLATE decoder. The direct reader build selects [general.rs](../rebookreader/general.rs) for three operations and the specialized build selects [backend.rs](src/backend.rs).
 
-* `jpeg/mod.rs` adds short Huffman lookups, optimized inverse transforms and an eight-pixel SIMD color path for matching planes.
-* `art/mod.rs` accumulates RGBA box sums eight pixels at a time with a scalar tail.
-* `art/svg/mod.rs` can transfer ownership of an opaque JPEG covering the exact SVG canvas without repainting every pixel.
+| Operation | General | RattleSuite |
+| --- | --- | --- |
+| PNG decompression | Upstream `zip::decompress` handles the zlib envelope and its checksum. | The reader checks the zlib header and exact decompressed size around raw inflate and reuses its PNG Adler-32 routine. |
+| Literal search | `str::find` on the case-folded text | KMP prefix lengths prepared once per query and the verified first-byte kernel for skipping candidates |
+| JPEG 4:2:0 chroma | Centered interpolation with replicated edges and alternating tie directions | Interpolate eight pairs at a time with 16-bit SIMD lanes and handle the first and last pixels separately. |
 
-The scalar control restores the original implementations of those paths. Both variants use the same XML and search kernel, upstream inflate, PNG writer and extended SVG support. A speed difference between these two measures the combined changes above on the chosen workload. Comparing the original reader with the new one also changes application features and code layout.
+The JPEG paths use the same 3:1 filter and fixed-point rounding. Both skip repeated per-pixel sampling of the luma plane. Full-resolution 4:4:4 JPEGs already share a vectorized path. Performance differences depend on the source images and search queries.

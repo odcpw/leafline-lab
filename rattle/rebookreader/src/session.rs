@@ -33,7 +33,10 @@ struct Reader {
     idx: usize,
     opened: OpenBook,
     screen: Screen,
-    preview: String,
+    plate: preview::Plate,
+    cover: preview::Plate,
+    preview: bool,
+    illustration: Option<usize>,
 }
 
 impl Reader {
@@ -67,12 +70,17 @@ impl Reader {
             size("COLUMNS", 20, 512, 124),
             size("LINES", 8, 256, 37),
         );
+        screen.graphics = preview::supported();
         if shelf || !warning.is_empty() {
             control::key(&mut screen, &mut lib, idx, &opened.book, "l");
-            screen.message = warning;
+            if !warning.is_empty() {
+                screen.message = warning;
+            }
         }
-        if let Err(e) = catalog::thumbnail(&opened) {
-            screen.message = format!("Cover: {e}");
+        let mut cover = preview::Plate::default();
+        match catalog::thumbnail(&opened, screen.cover_rows(&lib.settings) > 0) {
+            Ok((_, prepared)) => cover.pending = prepared,
+            Err(e) => screen.message = format!("Cover: {e}"),
         }
         Ok(Reader {
             dir,
@@ -80,7 +88,10 @@ impl Reader {
             idx,
             opened,
             screen,
-            preview: String::new(),
+            plate: preview::Plate::default(),
+            cover,
+            preview: false,
+            illustration: None,
         })
     }
 
@@ -105,9 +116,16 @@ impl Reader {
             self.screen.width,
             self.screen.height,
         );
+        self.screen.graphics = preview::supported();
+        if self.plate.active || self.cover.active {
+            output(preview::RESET)?;
+        }
+        self.plate = preview::Plate::default();
+        self.cover = preview::Plate::default();
         self.opened = book;
-        if let Err(e) = catalog::thumbnail(&self.opened) {
-            self.screen.message = format!("Cover: {e}");
+        match catalog::thumbnail(&self.opened, self.screen.cover_rows(&self.lib.settings) > 0) {
+            Ok((_, prepared)) => self.cover.pending = prepared,
+            Err(e) => self.screen.message = format!("Cover: {e}"),
         }
         Ok(())
     }
@@ -116,7 +134,11 @@ impl Reader {
         if self.screen.mode == Mode::Cover {
             self.screen.mode = Mode::Read;
         }
-        self.preview = preview::display(&self.opened, &self.screen, illustration)?;
+        if !self.screen.graphics {
+            return Err("Preview requires Kitty or Ghostty".to_string());
+        }
+        self.illustration = illustration;
+        self.preview = true;
         Ok(())
     }
 
@@ -125,10 +147,9 @@ impl Reader {
             if k == "Ctrl+Q" || k == "Ctrl+C" {
                 return Ok(false);
             }
-            if !self.preview.is_empty() {
+            if self.preview {
                 if k == "Esc" || k == "q" || k == "Enter" || k == "v" || k == "i" {
-                    self.preview.clear();
-                    output(preview::CLEAR)?;
+                    self.preview = false;
                 }
                 return Ok(true);
             }
@@ -165,13 +186,13 @@ impl Reader {
             }
             Action::Watch => {
                 folders::toggle(&mut self.screen, &mut self.lib);
-                Ok(())
+                self.save()
             }
             Action::Rescan => {
                 let message = folders::scan(&mut self.lib);
                 control::refresh(&mut self.screen, &self.lib, self.idx, &self.opened.book);
                 self.screen.message = message;
-                Ok(())
+                self.save()
             }
             Action::Jump(path, pos) => self.change(&path, Some(pos)),
             Action::Cover => self.picture(None),
@@ -211,16 +232,44 @@ impl Reader {
         let mut input = io::stdin();
         self.measure();
         loop {
-            if self.preview.is_empty() {
-                output(&ui::render(
-                    &self.screen,
-                    &self.lib,
-                    self.idx,
-                    &self.opened.book,
-                ))?;
+            let (mut text, placement) = if self.preview {
+                (
+                    String::from("\x1b[2J\x1b[HArtwork · Esc to return\r\n"),
+                    Some(preview::Slot::preview(&self.screen, self.illustration)),
+                )
             } else {
-                output(&self.preview)?;
+                ui::render(&self.screen, &self.lib, self.idx, &self.opened.book)
+            };
+            let settings = &self.lib.settings;
+            let rows = self.screen.cover_rows(settings);
+            if rows > 0 && !self.preview && self.screen.mode == Mode::Read
+                && !self.opened.book.cover.is_empty()
+            {
+                let slot = preview::Slot {
+                    index: None,
+                    inline: false,
+                    left: 2 + (self.screen.sidebar(settings) - 5 - (rows * 4 / 3).max(6)) / 2,
+                    top: 4,
+                    cols: (rows * 4 / 3).max(6),
+                    rows,
+                };
+                let _ = self.cover.place(&self.opened, &self.screen, slot, &mut text, true);
             }
+            if let Some(slot) = placement {
+                match self.plate.place(&self.opened, &self.screen, slot, &mut text, false) {
+                    Ok(()) => (),
+                    Err(message) => {
+                        if self.preview {
+                            self.preview = false;
+                            self.screen.message = message;
+                            continue;
+                        }
+                        // A corrupt or unsupported inline image leaves its
+                        // caption in place. Explicit preview reports details.
+                    }
+                }
+            }
+            output(&text)?;
             let count = input
                 .read(&mut bytes)
                 .map_err(|_| "Terminal input failed".to_string())?;
@@ -284,8 +333,8 @@ pub fn run() -> Result<(), String> {
     let mut reader = Reader::initial(file, library)?;
     output(ENTER)?;
     let result = reader.interact();
-    if !reader.preview.is_empty() {
-        let _ = output(preview::CLEAR);
+    if reader.plate.active || reader.cover.active {
+        let _ = output(preview::RESET);
     }
     let restored = output(LEAVE);
     reader.save()?;
