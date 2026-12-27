@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const COLLECTIONS: [&str; 5] = [
     "All books",
@@ -333,7 +333,7 @@ impl Subscription<Msg> for FolderWatch {
                             })
                     })
                 {
-                    let _ = changed.try_send(());
+                    let _ = changed.try_send(Instant::now());
                 }
             },
             notify::Config::default().with_follow_symlinks(false),
@@ -346,9 +346,7 @@ impl Subscription<Msg> for FolderWatch {
         let mut checked = None;
         while !stop.is_stopped() {
             let mut appeared = false;
-            if checked
-                .is_none_or(|last: std::time::Instant| last.elapsed() >= Duration::from_secs(3))
-            {
+            if checked.is_none_or(|last: Instant| last.elapsed() >= Duration::from_secs(3)) {
                 for dir in self.0.iter() {
                     if !dir.is_dir() || dir.is_symlink() {
                         if attached.remove(dir) {
@@ -361,10 +359,19 @@ impl Subscription<Msg> for FolderWatch {
                         appeared |= checked.is_some();
                     }
                 }
-                checked = Some(std::time::Instant::now());
+                checked = Some(Instant::now());
             }
-            if appeared || events.recv_timeout(Duration::from_millis(250)).is_ok() {
-                if stop.wait_timeout(Duration::from_millis(500)) {
+            // Let the runtime cancel this subscription immediately on exit.
+            // Count the polling interval toward the existing debounce window.
+            let first_change = if appeared {
+                Some(Instant::now())
+            } else if stop.wait_timeout(Duration::from_millis(250)) {
+                return;
+            } else {
+                events.try_recv().ok()
+            };
+            if let Some(at) = first_change {
+                if stop.wait_timeout(Duration::from_millis(500).saturating_sub(at.elapsed())) {
                     return;
                 }
                 let _ = events.try_recv();
