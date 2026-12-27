@@ -11,39 +11,54 @@ const CHARS: usize = 128;
 const PAIRS: usize = 16 * 16;
 const DIM: usize = CHARS + PAIRS + 1;
 
+// Look up ASCII pair classes without branching on letter ranges. Classes
+// may collide, which only adds candidates for the exact matcher.
+const CLASS: [usize; CHARS] = {
+    let mut table = [15; CHARS];
+    let mut i = 0;
+    while i < CHARS {
+        table[i] = match i as u8 {
+            b'a'..=b'm' => i - b'a' as usize,
+            b'n'..=b'z' => i - b'n' as usize,
+            b'0'..=b'9' => 13,
+            b' ' | b'\t' | b'\n' | b'\r' => 14,
+            _ => 15,
+        };
+        i += 1;
+    }
+    table
+};
+
 fn mark(text: &str, vector: &mut [f32], value: f32) {
     let mut previous = None;
     for c in text.chars() {
         // Long s and Kelvin sign are the only non-ASCII members of ASCII
         // simple fold classes. Other non-ASCII characters share one bucket.
-        let key = match c {
-            'ſ' => b's',
-            'K' => b'k',
-            c if c.is_ascii() => c.to_ascii_lowercase() as u8,
-            _ => 127,
+        let key = if c.is_ascii() {
+            (c as u8).to_ascii_lowercase()
+        } else {
+            match c {
+                'ſ' => b's',
+                'K' => b'k',
+                _ => 127,
+            }
         };
         vector[usize::from(key)] = value;
-        // Pair classes only rule groups out. Folding two letters into the
-        // same class can add work to the verifier but cannot drop a match.
-        let class = match key {
-            b'a'..=b'm' => key - b'a',
-            b'n'..=b'z' => key - b'n',
-            b'0'..=b'9' => 13,
-            b' ' | b'\t' | b'\n' | b'\r' => 14,
-            _ => 15,
-        };
-        let current = usize::from(class);
+        let class = CLASS[usize::from(key)];
         if let Some(last) = previous {
-            vector[CHARS + last * 16 + current] = value;
+            vector[CHARS + last * 16 + class] = value;
         }
-        previous = Some(current);
+        previous = Some(class);
     }
 }
 
 fn normalize(row: &mut [f32]) {
-    let length = row.iter().map(|x| x * x).sum::<f32>().sqrt();
+    // Only 0, 1 and -1 occur, so the squared norm is the number of
+    // nonzeros. A single reciprocal gives the exact same f32 values.
+    let n = row.iter().map(|&x| u32::from(x != 0.0)).sum::<u32>();
+    let scale = (n as f32).sqrt().recip();
     for x in row {
-        *x /= length;
+        *x *= scale;
     }
 }
 
@@ -98,13 +113,9 @@ impl Index {
         // feature contributes a strictly negative term. No cancellation, epsilon
         // or approximate ranking is involved, including after f16 conversion.
         let count = self.vectors.record_count();
-        let limit = count.min(32);
-        let mut hits = self.vectors.search_top_k(&request, limit, None).ok()?;
-        // If the boundary ties, fetch the entire tie set. Never use the UI's
-        // 500-match cap as a candidate limit: results are in book order.
-        if count > limit && hits.last()?.score == 0.0 {
-            hits = self.vectors.search_top_k(&request, count, None).ok()?;
-        }
+        // Every zero-score tie must survive in book order. A single full
+        // scan avoids a second query for common terms. MAX_ROWS bounds it.
+        let hits = self.vectors.search_top_k(&request, count, None).ok()?;
         let mut keep = vec![false; count];
         for hit in hits {
             if hit.score == 0.0 {
