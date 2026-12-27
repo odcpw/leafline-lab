@@ -97,16 +97,38 @@ priv fn set_native(mut d: Desk, native: bool) needs { std.sys.Fs } {
     arrange(mut d)
 }
 
+// A native inline view will immediately request the full PNG. Decode it
+// once. Bound extra retained RGBA to 4 MiB across all visible plates. Huge
+// illustrations and SVGs keep the regular thumbnail and lazy preview path.
+priv fn inline_plate(move data: Vec<u8>, mut remaining: u64) -> Jacket needs { SystemFonts } {
+    if data.len() > 0 && data.len() <= ART_BYTES && image.probe(data.view_of(), ART_CAPS) is .Some(header) {
+        let count = header.w.to_u64() * header.h.to_u64()
+        if header.w <= 1800 && header.h <= 1800 && count <= remaining {
+            let pixels = image.decode(data.view_of(), ART_CAPS) ?? return Jacket {}
+            remaining -= count
+            return Jacket { width: header.w, height: header.h, source: move data, thumb: move pixels }
+        }
+    }
+    artwork(data.view_of())
+}
+
 priv fn preload(mut d: Desk) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
     prepare_thumbs(mut d)
     if !d.native || !(d.panel is .Read) { return }
     let end = visible_end(d.lines, d.row, d.layout.height)
     let visible: Set<u64> = Set.new()
+    let remaining: u64 = 1048576
+    for i in d.row..end {
+        let .Some(index) = d.lines[i].figure else { continue }
+        if d.pictures.get_view(index) is .Some(art) {
+            remaining = remaining.saturating_sub(art.thumb.w.to_u64() * art.thumb.h.to_u64())
+        }
+    }
     for i in d.row..end {
         let .Some(index) = d.lines[i].figure else { continue }
         if !visible.insert(index) || d.pictures.contains(index) { continue }
         let data = resource_bytes(d, d.book.chapters[d.here.chapter].figures[index])
-        d.pictures.insert(index, artwork(data.view_of()))
+        d.pictures.insert(index, inline_plate(move data, mut remaining))
     }
     d.pictures.retain { i, _ => visible.contains(i) }
 }

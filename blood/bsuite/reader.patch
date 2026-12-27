@@ -163,7 +163,7 @@
  priv fn prepare_thumbs(mut d: Desk) needs { std.sys.Fs, std.sys.Env } {
 --- a/state.blood
 +++ b/state.blood
-@@ -141,8 +141,7 @@
+@@ -142,8 +142,7 @@
  }
 
  priv fn open_desk(move lib: Library, move book: Book, path: str) -> Desk needs { SystemFonts, std.sys.Fs, std.sys.Env } {
