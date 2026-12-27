@@ -6,7 +6,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bench"))
-from ranking import LABELS, ranking
+from ranking import LABELS, extra_wait, ranking
 
 rounds, rows = ranking(ROOT / "results/run.json")
 colors = {"Assembly": "#146655", "Blood": "#b13848", "Rust": "#b74717", "Rattle": "#365ba1"}
@@ -36,8 +36,9 @@ text(72, 370, "#", 29, 600, gray)
 text(151, 370, "Language", 31, 600, gray)
 text(395, 370, "Build", 31, 600, gray)
 text(775, 370, "Median total wait", 31, 600, gray)
-text(1528, 370, "ms", 31, 600, gray, True)
-scale = 590 / max(row[0] for row in rows)
+text(1326, 370, "ms", 31, 600, gray, True)
+text(1528, 370, "vs fastest", 31, 600, gray, True)
+scale = 400 / max(row[0] for row in rows)
 for i, (total, name, *_tasks) in enumerate(rows):
     y = 398 + 72*i
     rule(y)
@@ -47,9 +48,10 @@ for i, (total, name, *_tasks) in enumerate(rows):
     text(151, y+48, language, 36, 650, color)
     text(395, y+48, variant, 35, 500)
     svg.append(f'<rect x="775" y="{y+19}" width="{scale*total:.2f}" height="34" rx="3" fill="{color}"/>')
-    text(1528, y+49, f"{total:.1f}", 38, 650, ink, True)
+    text(1326, y+49, f"{total:.1f}", 38, 650, ink, True)
+    text(1528, y+48, extra_wait(total, rows[0][0]), 35, 600, gray if i else color, True)
 rule(1046, 3, ink)
-text(72, 1129, "Shorter is faster", 35, 600)
+text(72, 1129, "+% shows extra time compared with the fastest build.", 32, 500)
 text(1528, 1129, "github.com/odcpw/leafline-lab", 35, 600, "#146655", True)
 svg.append("</svg>")
 subprocess.run(["rsvg-convert", "-o", ROOT / "assets/reading-times.png"],

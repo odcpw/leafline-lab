@@ -26,12 +26,23 @@ def ranking(path):
     return rounds, sorted(rows)
 
 
+def extra_wait(value, fastest):
+    """Compare unrounded median times, keeping the fastest at zero."""
+    if value == fastest:
+        return '0%'
+    delta = value / fastest - 1
+    return '<1%' if delta < 0.005 else f'+{delta:.0%}'
+
+
 def show(path):
     rounds, rows = ranking(path)
     print(f'Median wait in milliseconds over {rounds} rounds. Lower is faster.\n')
-    print(f'{"#":>2}  {"Build":<24}' + ''.join(f'{key:>8}' for key in TASKS) + '    Total    ./leafline try …')
+    columns = ''.join(f'{key:>8}' for key in TASKS)
+    print(f'{"#":>2}  {"Build":<24}{columns}    Total  vs fastest    ./leafline try …')
     for i, (total, name, *times) in enumerate(rows, 1):
-        print(f'{i:2}  {LABELS[name]:<24}' + ''.join(f'{t:8.1f}' for t in times) + f'{total:9.1f}    {name}')
+        values = ''.join(f'{t:8.1f}' for t in times)
+        delta = extra_wait(total, rows[0][0])
+        print(f'{i:2}  {LABELS[name]:<24}{values}{total:9.1f}{delta:>12}    {name}')
     print('\nOpen and Find use The Wind in the Willows. Text searches Moby-Dick twice.')
     print('Rabbit and Jungle open a book, turn two illustrated pages and enlarge the second image.')
     print('Total is the median of the five waits added within each round.')
