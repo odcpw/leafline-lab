@@ -61,16 +61,61 @@ pub fn raster(data: &[u8], format: ImageFormat) -> Option<DynamicImage> {
     Some(DynamicImage::ImageRgba8(RgbaImage::from_raw(w, h, pixels)?))
 }
 
+fn chunk(out: &mut Vec<u8>, tag: &[u8; 4], bytes: &[u8]) {
+    out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(tag);
+    out.extend_from_slice(bytes);
+    out.extend_from_slice(&fmn_codec::checksum::crc32(&out[start..]).to_be_bytes());
+}
+
+// The canonical RGBA encoder scores five filters per row. Opaque previews
+// can use RGB8 and PNG's Up filter with the same FrankenManim DEFLATE engine.
+fn opaque_png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+    let stride = w as usize * 4;
+    let mut rows = Vec::with_capacity((w as usize * 3 + 1) * h as usize);
+    rows.push(0);
+    for pixel in rgba[..stride].chunks_exact(4) {
+        rows.extend_from_slice(&pixel[..3]);
+    }
+    for (row, above) in rgba[stride..]
+        .chunks_exact(stride)
+        .zip(rgba.chunks_exact(stride))
+    {
+        rows.push(2);
+        for (p, up) in row.chunks_exact(4).zip(above.chunks_exact(4)) {
+            rows.extend_from_slice(&[
+                p[0].wrapping_sub(up[0]),
+                p[1].wrapping_sub(up[1]),
+                p[2].wrapping_sub(up[2]),
+            ]);
+        }
+    }
+    let compressed = fmn_codec::zlib_compress(&rows, CompressionLevel::Fast);
+    let mut out = Vec::with_capacity(compressed.len() + 86);
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    let mut header = [0; 13];
+    header[..4].copy_from_slice(&w.to_be_bytes());
+    header[4..8].copy_from_slice(&h.to_be_bytes());
+    header[8..10].copy_from_slice(&[8, 2]);
+    chunk(&mut out, b"IHDR", &header);
+    chunk(&mut out, b"sRGB", &[0]);
+    chunk(&mut out, b"gAMA", &45455u32.to_be_bytes());
+    chunk(&mut out, b"IDAT", &compressed);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
 pub fn png(image: &DynamicImage) -> Option<Vec<u8>> {
     let rgba = image.as_rgba8()?;
     let (w, h) = rgba.dimensions();
-    budget(w, h)?;
-    Some(fmn_codec::encode_rgba8(
-        w,
-        h,
-        rgba.as_raw(),
-        CompressionLevel::Fast,
-    ))
+    let pixels = budget(w, h)? as usize;
+    let bytes = &rgba.as_raw()[..pixels * 4];
+    Some(if bytes.chunks_exact(4).all(|p| p[3] == 255) {
+        opaque_png(w, h, bytes)
+    } else {
+        fmn_codec::encode_rgba8(w, h, bytes, CompressionLevel::Fast)
+    })
 }
 
 #[cfg(test)]
@@ -95,13 +140,19 @@ mod tests {
         let tree = Tree::from_data(&svg, &options).unwrap();
         let pixmap = jpeg_canvas(&tree).unwrap();
         let rgba = RgbaImage::from_raw(pixmap.width(), pixmap.height(), pixmap.take()).unwrap();
-        let thumbnail = DynamicImage::ImageRgba8(rgba).thumbnail(170, 260);
-        let encoded = png(&thumbnail).unwrap();
-        let decoded = raster(&encoded, ImageFormat::Png).unwrap();
-        assert_eq!(decoded.as_bytes(), thumbnail.as_bytes());
-        assert_eq!(
-            image::load_from_memory(&encoded).unwrap().as_bytes(),
-            thumbnail.as_bytes()
-        );
+        let mut thumbnail = DynamicImage::ImageRgba8(rgba).thumbnail(170, 260);
+        for alpha in [255, 128] {
+            thumbnail.as_mut_rgba8().unwrap().get_pixel_mut(0, 0)[3] = alpha;
+            let encoded = png(&thumbnail).unwrap();
+            let decoded = raster(&encoded, ImageFormat::Png).unwrap();
+            assert_eq!(decoded.as_bytes(), thumbnail.as_bytes());
+            assert_eq!(
+                image::load_from_memory(&encoded)
+                    .unwrap()
+                    .into_rgba8()
+                    .as_raw(),
+                thumbnail.as_bytes()
+            );
+        }
     }
 }

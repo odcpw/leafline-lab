@@ -4,7 +4,7 @@ use f_suite_ui::terminal::render::cell::{Cell, CellContent};
 use f_suite_ui::terminal::{Frame, PackedRgba};
 use image::{DynamicImage, ImageFormat};
 use resvg::{tiny_skia, usvg};
-use std::cell::{Cell as Slot, OnceCell};
+use std::cell::Cell as Slot;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -63,7 +63,6 @@ pub struct Cover {
 struct Placement {
     id: u32,
     grid: Slot<Option<(u16, u16)>>,
-    png: OnceCell<Vec<u8>>,
 }
 impl Drop for Cover {
     fn drop(&mut self) {
@@ -82,7 +81,6 @@ impl Placement {
         Self {
             id,
             grid: Slot::new(None),
-            png: OnceCell::new(),
         }
     }
 }
@@ -104,6 +102,26 @@ fn write_png(image: &DynamicImage, mut out: impl Write + std::io::Seek) -> Resul
     }
     image.write_to(&mut out, ImageFormat::Png)?;
     Ok(())
+}
+
+// Keep the placement ID for redraws. Once uploaded, the terminal owns the
+// pixels and the reader can release both the PNG and the base64 buffer.
+fn preview_png(image: &DynamicImage, large: bool) -> image::ImageResult<Vec<u8>> {
+    let (w, h) = if large { (1800, 1800) } else { (256, 384) };
+    let resized;
+    let preview = if image.width() <= w && image.height() <= h {
+        image
+    } else {
+        resized = image.thumbnail(w.min(image.width()), h.min(image.height()));
+        &resized
+    };
+    #[cfg(feature = "frankensuite")]
+    if let Some(bytes) = crate::franken_codec::png(preview) {
+        return Ok(bytes);
+    }
+    let mut dst = Cursor::new(Vec::new());
+    preview.write_to(&mut dst, ImageFormat::Png)?;
+    Ok(dst.into_inner())
 }
 
 impl Cover {
@@ -314,25 +332,8 @@ impl Cover {
             let mut out = std::io::stdout().lock();
             let result = (|| -> std::io::Result<()> {
                 if view.grid.get().is_none() {
-                    let png = view.png.get_or_init(|| {
-                        let (w, h) = if large { (1800, 1800) } else { (256, 384) };
-                        let resized;
-                        let preview = if image.width() <= w && image.height() <= h {
-                            image
-                        } else {
-                            resized = image.thumbnail(w.min(image.width()), h.min(image.height()));
-                            &resized
-                        };
-                        let mut dst = Cursor::new(Vec::new());
-                        if write_png(preview, &mut dst).is_err() {
-                            return vec![];
-                        }
-                        dst.into_inner()
-                    });
-                    if png.is_empty() {
-                        return Err(std::io::Error::other("Cannot encode cover preview"));
-                    }
-                    let data = crate::backend::encode_png(png);
+                    let png = preview_png(image, large).map_err(std::io::Error::other)?;
+                    let data = crate::backend::encode_png(&png);
                     let mut chunks = data.as_bytes().chunks(4096).peekable();
                     let mut first = true;
                     while let Some(chunk) = chunks.next() {
