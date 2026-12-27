@@ -27,8 +27,8 @@ Each language has one application. Its builds change the libraries behind select
 | Paths and data URLs | `percent-encoding`, `base64` | [Byte codecs](rust/rsuite/src/codec.rs) | General codecs |
 | XML, XHTML and navigation | `roxmltree`, `scraper`, `ego-tree` | Same | Same |
 | Metadata and text search | Unicode `regex` | [Direct parsers, SIMD filter and KMP](rust/rsuite/src/text.rs) | [FrankenSearch index](rust/febookreader/src/frankensearch.rs) and exact `regex` matches |
-| JPEG, PNG and SVG | `image`, `resvg` | Same plus [direct RGBA JPEG decode](rust/rsuite/src/cover.rs) with `zune-jpeg` | [FrankenManim codecs](rust/febookreader/src/franken_codec.rs) for eligible JPEG and PNG, shared fallbacks |
-| Wrapping and display | `unicode-segmentation`, `unicode-width`, Crossterm | Same plus [ANSI writer](rust/rsuite/src/terminal.rs) | FrankenTUI and its Crossterm backend |
+| JPEG, PNG and SVG | `image`, `resvg` | Same plus [direct RGBA JPEG decode](rust/rsuite/src/cover.rs) with `zune-jpeg` | [FrankenManim codecs](rust/febookreader/src/franken_codec.rs) for eligible JPEG and PNG, RGB row filtering in the adapter, shared fallbacks |
+| Wrapping and display | `unicode-segmentation`, `unicode-width`, Crossterm | Same plus [ANSI writer](rust/rsuite/src/terminal.rs) | FrankenTUI with the native Linux backend |
 | Catalogue and annotations | `rusqlite`, host SQLite | [Locked snapshot store](rust/rsuite/shelf/) | FrankenSQLite |
 
 All three use [the same reader commands](rust/f-suite-ui/), `notify` for folder events, BLAKE3 for book identity and JSON for progress. The FrankenSuite build uses Jeffrey Emanuel’s projects where listed. Its first in-book query builds an in-memory index. The second can reuse it. The benchmark requires the index to succeed.
