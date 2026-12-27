@@ -30,7 +30,9 @@ python3 -IBS bench/report.py forward.json --merge reverse.json > run.json
 python3 -IBS bench/report.py run.json
 ```
 
-The published ranking includes two complete runs because laptop load changed. To repeat it, save the two merged files as `first.json` and `second.json`, then run `python3 -IBS bench/report.py first.json --merge second.json > run.json`. Both runs use the same binaries, books and order.
+The ranking combines two runs of 18 rounds each. To repeat it, save the two merged files as `first.json` and `second.json`, then run `python3 -IBS bench/report.py first.json --merge second.json > run.json`. Both runs use the same binaries, books and order.
+
+Before each block, the laptop spent 15 seconds on AC power with average CPU use below 15%. The readers ran on CPU 3. We sampled the [other seven cores](../results/load.json) once a second. A block had to stay below 15% average use across those cores and below 25% over every 15-second window. All four blocks passed on the first try.
 
 For a shorter test, choose a pair, for example `./leafline compare --rounds 4 blood bsuite > pair.json`. Exit status 0 means the requested builds passed. The JSON field `all_gates_passed` also requires all nine builds.
 

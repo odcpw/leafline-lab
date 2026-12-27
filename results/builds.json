@@ -21,8 +21,8 @@
   "forward": {
     "rust": {
       "project": {
-        "seconds": 26.887445727,
-        "sha256": "97c2b03ecee1b99b1b26f0f06ecdbaf831413c7ee9b7bfa172e7b7bb982efb94",
+        "seconds": 9.858735196,
+        "sha256": "e251c63051edf01844b7443e6ff57db73135702842c11452d6c4f42f50320061",
         "size": 10876264,
         "crates_rebuilt": [
           "f-suite-ui",
@@ -30,8 +30,8 @@
         ]
       },
       "edit": {
-        "seconds": 29.245014587,
-        "sha256": "6654fa3861477e5429f4b0834106aa5cce53d9b6f22fa763a2189ee37411e29b",
+        "seconds": 12.056326016,
+        "sha256": "acd509f7f5c0dd103cbeccb9ea13ecc3465190376623e840d1a4cc63b27e9fd7",
         "size": 10876264,
         "crates_rebuilt": [
           "febookreader"
@@ -40,9 +40,9 @@
     },
     "rsuite": {
       "project": {
-        "seconds": 26.269281715,
-        "sha256": "7f35924ad8c7942578938f1f1371ffece651fd3e1a5da3e3c36cc846e2de31d7",
-        "size": 9192912,
+        "seconds": 13.657227666,
+        "sha256": "e1a2aae8278ca47effdcbbe7bd41318aa0cee02c0514debafbeeeb81f97b79c2",
+        "size": 9192784,
         "crates_rebuilt": [
           "f-suite-ui",
           "febookreader",
@@ -51,9 +51,9 @@
         ]
       },
       "edit": {
-        "seconds": 18.326784598,
-        "sha256": "1f990ae23f23ef59ce3f39ccc7258f6870243293b05310bd80e2d310d9953987",
-        "size": 9192912,
+        "seconds": 11.298663064,
+        "sha256": "fc51a47260279111e955849af60b3834f384e3a5c3cc89dd01366bb72e061288",
+        "size": 9192784,
         "crates_rebuilt": [
           "febookreader"
         ]
@@ -61,8 +61,8 @@
     },
     "frankensuite": {
       "project": {
-        "seconds": 21.952932311,
-        "sha256": "c2ef192a255a34df2c642540988ea0dc5f27f2ad8555438f99966a0f76031370",
+        "seconds": 15.221766332,
+        "sha256": "34a0351c8dc328f8ac7c0058c976c74bcb404f0e9a16fb6dd7c85fa0f0889299",
         "size": 59670184,
         "crates_rebuilt": [
           "f-suite-ui",
@@ -70,8 +70,8 @@
         ]
       },
       "edit": {
-        "seconds": 25.266295826,
-        "sha256": "233e09e16667bb5160b9d0594eab5589a96dc6717f262d67bf81ffc31e1c3dca",
+        "seconds": 13.932033395,
+        "sha256": "dc417119cce6b8dbc533f1677135f7759e87960f526bd07b85a984e878178b08",
         "size": 59670184,
         "crates_rebuilt": [
           "febookreader"
@@ -80,140 +80,140 @@
     },
     "assembly": {
       "project": {
-        "seconds": 0.762008093,
+        "seconds": 0.294880552,
         "sha256": "90ec8c7fe190e7eef3a822b286ae49e2f19cceadedb8f99f145c37b48b215093",
         "size": 153736
       },
       "edit": {
-        "seconds": 0.437894654,
+        "seconds": 0.093874156,
         "sha256": "8c716c3dddb1400f9eb224a5047d4fcae30c8f415f6b3d29b4ee80b984154b44",
         "size": 153736
       }
     },
     "asuite": {
       "project": {
-        "seconds": 2.565363408,
+        "seconds": 0.852288747,
         "sha256": "e566103027aa60f4dd530b4c419e2fbb7ad9a221c477977a6b861e1eda6a6c19",
         "size": 536616
       },
       "edit": {
-        "seconds": 0.184288813,
+        "seconds": 0.075028909,
         "sha256": "56e09fa5627e8c5f3f8c986c7054198db8563fcc9f139079509f2842184192d9",
         "size": 536616
       }
     },
     "blood": {
       "project": {
-        "seconds": 55.528827266,
+        "seconds": 27.35467909,
         "sha256": "d97e2958f0af19e8d449ef914e2612ebba8a0119ce37e7c41a21d6f0e30c3b27",
         "size": 3705160
       },
       "edit": {
-        "seconds": 50.537569807,
+        "seconds": 25.470183011,
         "sha256": "6645f090c1b575bca60fb50bb1681be9dc6e3fe2b22b6f46c51c1f0b89d343c6",
         "size": 3705160
       }
     },
     "bsuite": {
       "project": {
-        "seconds": 51.783163866,
+        "seconds": 27.553207118,
         "sha256": "fb9de98e3f3858bb0ecb87f74cc9a392030b7f071be88dcaba306eb6f2ee902f",
         "size": 3705160
       },
       "edit": {
-        "seconds": 31.858607784,
+        "seconds": 25.170873082,
         "sha256": "501b2d297db55854c7601385b9c742334bc932b087416f9d2dc9087349ac4a85",
         "size": 3705160
       }
     },
     "rattle": {
       "project": {
-        "seconds": 37.772849846,
+        "seconds": 38.657137561,
         "size": 1094128,
-        "sha256": "110366379b51c48c85979123b52cdb7088a31bd5334a417c987e49916a4a2702"
+        "sha256": "503b6c3c65cb8b8f516a24197fb932c55c5e249c245613f4a9066f96e55833b0"
       },
       "edit": {
-        "seconds": 27.125075812,
+        "seconds": 26.194944624,
         "size": 1094128,
-        "sha256": "5e279685043518ad2ed9e39f572804aecdd075f96a8ff41eef6627b773bac16c"
+        "sha256": "38cb88821edfb216bf996e30c0f116b15f97ce3fcd6dbd5dd14420a84e16b100"
       }
     },
     "rattlesuite": {
       "project": {
-        "seconds": 39.626098984,
+        "seconds": 41.279523052,
         "size": 1094104,
-        "sha256": "5e0265f8f731558790009804db6771da644da6036413b6d906e85209b62056af"
+        "sha256": "02f393f1b854650f1da258579e41ae933d47b89a4009cf4ef83145ec042ffcf4"
       },
       "edit": {
-        "seconds": 26.095456801,
+        "seconds": 25.973438956,
         "size": 1094104,
-        "sha256": "2176d063cd29b8443e0a3cd5758138941ee07a3e65efe6f56bae28efe988f1ad"
+        "sha256": "813b9b2ba38b7d70fc27dd7d9923ce698d17a6cf698f5588dd4fb54802e049f1"
       }
     }
   },
   "reverse": {
     "bsuite": {
       "project": {
-        "seconds": 43.178832403,
+        "seconds": 25.244139735,
         "sha256": "fb9de98e3f3858bb0ecb87f74cc9a392030b7f071be88dcaba306eb6f2ee902f",
         "size": 3705160
       },
       "edit": {
-        "seconds": 32.883705736,
+        "seconds": 24.514035963,
         "sha256": "501b2d297db55854c7601385b9c742334bc932b087416f9d2dc9087349ac4a85",
         "size": 3705160
       }
     },
     "blood": {
       "project": {
-        "seconds": 33.212266736,
+        "seconds": 22.61178549,
         "sha256": "d97e2958f0af19e8d449ef914e2612ebba8a0119ce37e7c41a21d6f0e30c3b27",
         "size": 3705160
       },
       "edit": {
-        "seconds": 35.540027436,
+        "seconds": 20.249746405,
         "sha256": "6645f090c1b575bca60fb50bb1681be9dc6e3fe2b22b6f46c51c1f0b89d343c6",
         "size": 3705160
       }
     },
     "asuite": {
       "project": {
-        "seconds": 1.439069873,
+        "seconds": 1.048688998,
         "sha256": "e566103027aa60f4dd530b4c419e2fbb7ad9a221c477977a6b861e1eda6a6c19",
         "size": 536616
       },
       "edit": {
-        "seconds": 0.117038863,
+        "seconds": 0.082400609,
         "sha256": "56e09fa5627e8c5f3f8c986c7054198db8563fcc9f139079509f2842184192d9",
         "size": 536616
       }
     },
     "assembly": {
       "project": {
-        "seconds": 0.390391686,
+        "seconds": 0.330382419,
         "sha256": "90ec8c7fe190e7eef3a822b286ae49e2f19cceadedb8f99f145c37b48b215093",
         "size": 153736
       },
       "edit": {
-        "seconds": 0.182260665,
+        "seconds": 0.130753527,
         "sha256": "8c716c3dddb1400f9eb224a5047d4fcae30c8f415f6b3d29b4ee80b984154b44",
         "size": 153736
       }
     },
     "frankensuite": {
       "project": {
-        "seconds": 26.526739691,
-        "sha256": "e78871fbfe52a6f534b5e116985d4f5425f32a204893f5f3e7ec070bb3f6691e",
-        "size": 59670120,
+        "seconds": 14.860451167,
+        "sha256": "68b4468e76ebcf5a537c0b6c9388f6aceee4afa1de64ca5c79bfde8e8beac1f8",
+        "size": 59670184,
         "crates_rebuilt": [
           "f-suite-ui",
           "febookreader"
         ]
       },
       "edit": {
-        "seconds": 25.156129251,
-        "sha256": "b2b5a42a0a8aa0635b8f2a0bf5a55d3144a46726a2ea532103efa1de2fd35ba9",
-        "size": 59670120,
+        "seconds": 13.938327176,
+        "sha256": "3743cea83659277ab0b913e87cef972580539c072aaa7075a40018d0b72090e0",
+        "size": 59670184,
         "crates_rebuilt": [
           "febookreader"
         ]
@@ -221,9 +221,9 @@
     },
     "rsuite": {
       "project": {
-        "seconds": 24.150114276,
-        "sha256": "b053527f2b5608bef647815896fab589f96420890e2c55dd43b268d7ab7f1548",
-        "size": 9192912,
+        "seconds": 13.255089811,
+        "sha256": "80577fecaa94b9ece6b65abd2cc7dce6f5f0f32a31a84d76d01d860ed43b5024",
+        "size": 9192784,
         "crates_rebuilt": [
           "f-suite-ui",
           "febookreader",
@@ -232,9 +232,9 @@
         ]
       },
       "edit": {
-        "seconds": 21.661443111,
-        "sha256": "9544432833413281e2ee0ad41c9bcb5042528adcdf9a82620485a8ab4289d705",
-        "size": 9192912,
+        "seconds": 10.958599033,
+        "sha256": "669c76aa5c93b8bb1588561558fbf252788424b7b5c47e38f6a2e6c0c3eed186",
+        "size": 9192784,
         "crates_rebuilt": [
           "febookreader"
         ]
@@ -242,8 +242,8 @@
     },
     "rust": {
       "project": {
-        "seconds": 25.511233106,
-        "sha256": "e64e7239d0cd067799762224ae30fb28cd3571144f486c424ff50b4d07738db3",
+        "seconds": 12.455570379,
+        "sha256": "38ce5f1a624afd92ff19231101bd72bb31dba860d9fa00558ff0af7517f68b56",
         "size": 10876264,
         "crates_rebuilt": [
           "f-suite-ui",
@@ -251,8 +251,8 @@
         ]
       },
       "edit": {
-        "seconds": 19.376666841,
-        "sha256": "51d56f385501031e3e3865e327ad8d90252ca1e8851db54817a49d29d2ac82c4",
+        "seconds": 12.195918891,
+        "sha256": "09189fa116d4ff68f5fefd2e95f2b5348997fbfb08d6965fccc057f311acfca0",
         "size": 10876264,
         "crates_rebuilt": [
           "febookreader"
@@ -261,26 +261,26 @@
     },
     "rattlesuite": {
       "project": {
-        "seconds": 39.232884205,
+        "seconds": 39.339178124,
         "size": 1094104,
-        "sha256": "624a1a6d100de322ac0f75043751df01a4cc1bc93814a95df3af07724a3da977"
+        "sha256": "72e822ebe7a94a99a75d6c32a6ccf74aed05515d6b20fa9406ab9c37604011b5"
       },
       "edit": {
-        "seconds": 26.313603925,
+        "seconds": 25.276520224,
         "size": 1094104,
-        "sha256": "b3858df52f1171575fbd69489c5c1be38c2225c9a73082538c1c4653b383b1de"
+        "sha256": "8d4efa0481c54aea0cb493629270e4d3f7b2a2ea948edab17d59f50c17c1b2be"
       }
     },
     "rattle": {
       "project": {
-        "seconds": 40.285057421,
+        "seconds": 39.304755731,
         "size": 1094128,
-        "sha256": "4132e22fd2dcba8c592b5f64c5ef3b15c8bfcfe1f13cf60609e1bfc41abc9cc4"
+        "sha256": "e63f5537db85433f8cad05e1f669bae6b00ed64220d31ce56141d00f33eb3d0d"
       },
       "edit": {
-        "seconds": 26.307801087,
+        "seconds": 26.411439779,
         "size": 1094128,
-        "sha256": "e32f2355ffe468d797963bfdabb1a5b86a5e6e9df4bfa4572269c293ceda7475"
+        "sha256": "159192a40ca3f67a844fe81423853ca3c8a513047d635f86c9e55d1d6b413b31"
       }
     }
   }

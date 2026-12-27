@@ -2,9 +2,9 @@
 
 **Does writing your own libraries make an ebook reader faster?**
 
-**ASuite cut the median wait by 57% and BSuite by 20%.** RSuite and RattleSuite were effectively tied with their general builds on this busy laptop. FrankenSuite improved by [39% over its previous version](results/#what-tuning-changed) but still took the longest.
+**ASuite cut the median wait by 54%, BSuite by 12% and RSuite by 5.6%.** RattleSuite finished within 1% of general Rattle. FrankenSuite took 126.5% longer than general Rust, mostly on [illustrated books](results/#what-tuning-changed).
 
-[Download for Linux x86-64](https://github.com/odcpw/leafline-lab/releases/download/lab-3/leafline-lab-linux-x86_64.tar.gz) · [Shareable chart](assets/reading-times.png) · [Compile times and memory](results/) · [Libraries](LIBRARIES.md)
+[Download for Linux x86-64](https://github.com/odcpw/leafline-lab/releases/latest/download/leafline-lab-linux-x86_64.tar.gz) · [Shareable chart](assets/reading-times.png) · [Compile times and memory](results/) · [Libraries](LIBRARIES.md)
 
 ## Reading speed
 
@@ -12,15 +12,15 @@ Median wait in **ms** over 36 rounds. **vs general** compares each suite with th
 
 | # | Reader | Open | Find | Text | Rabbit | Jungle | Total | vs fastest | vs general |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | Assembly · ASuite | 55.8 | 11.8 | 26.4 | 31.0 | 93.5 | **229.8** | 0% | −57.1% |
-| 2 | Rust · general | 101.6 | 19.9 | 28.0 | 32.8 | 80.4 | **276.8** | +20% | — |
-| 3 | Rust · RSuite | 100.5 | 21.6 | 27.7 | 32.0 | 81.5 | **280.5** | +22% | +1.3% |
-| 4 | Blood · BSuite | 55.7 | 54.1 | 39.1 | 52.5 | 129.8 | **326.7** | +42% | −20.0% |
-| 5 | Blood · general | 97.2 | 54.8 | 47.6 | 59.7 | 132.5 | **408.3** | +78% | — |
-| 6 | Rattle · RattleSuite | 150.4 | 19.6 | 46.9 | 53.0 | 146.7 | **451.3** | +96% | −1.6% |
-| 7 | Rattle · general | 153.0 | 17.6 | 47.1 | 54.5 | 157.3 | **458.6** | +100% | — |
-| 8 | Assembly · general | 160.3 | 30.5 | 40.8 | 70.2 | 220.0 | **536.0** | +133% | — |
-| 9 | Rust · FrankenSuite | 153.8 | 34.8 | 46.2 | 98.3 | 304.0 | **642.2** | +179% | +132.0% |
+| 1 | Assembly · ASuite | 33.6 | 6.6 | 20.0 | 20.9 | 57.1 | **138.2** | 0% | −54.0% |
+| 2 | Rust · RSuite | 60.4 | 12.6 | 17.2 | 20.2 | 46.4 | **157.3** | +14% | −5.6% |
+| 3 | Rust · general | 66.1 | 14.4 | 19.0 | 21.0 | 46.5 | **166.7** | +21% | — |
+| 4 | Blood · BSuite | 34.1 | 34.5 | 24.0 | 31.9 | 76.0 | **200.4** | +45% | −12.0% |
+| 5 | Blood · general | 54.3 | 37.1 | 28.2 | 32.2 | 76.3 | **227.9** | +65% | — |
+| 6 | Rattle · RattleSuite | 89.3 | 12.4 | 28.9 | 28.2 | 77.2 | **236.3** | +71% | −0.6% |
+| 7 | Rattle · general | 89.6 | 11.7 | 28.2 | 28.6 | 79.5 | **237.7** | +72% | — |
+| 8 | Assembly · general | 94.1 | 20.0 | 27.3 | 39.9 | 118.9 | **300.2** | +117% | — |
+| 9 | Rust · FrankenSuite | 93.1 | 24.4 | 31.8 | 60.2 | 168.7 | **377.5** | +173% | +126.5% |
 
 **Open** and **Find** use *The Wind in the Willows*. **Text** searches *Moby-Dick* twice. **Rabbit** and **Jungle** include page turns and enlarging illustrations.
 

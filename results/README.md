@@ -6,21 +6,21 @@
 
 | Reader | Build (s) | vs general | Edit (s) | vs general | Idle MiB | File MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Rust · general | 26.89 / 25.51 | — | 29.25 / 19.38 | — | 9.01 | 10.37 |
-| Rust · FrankenSuite | 21.95 / 26.53 | −7.5% | 25.27 / 25.16 | +3.7% | 38.73 | 56.91 |
-| Rust · RSuite | 26.27 / 24.15 | −3.8% | 18.33 / 21.66 | −17.8% | 7.34 | 8.77 |
-| Blood · general | 55.53 / 33.21 | — | 50.54 / 35.54 | — | 25.70 | 3.53 |
-| Blood · BSuite | 51.78 / 43.18 | +7.0% | 31.86 / 32.88 | −24.8% | 25.73 | 3.53 |
-| Assembly · general | 0.76 / 0.39 | — | 0.44 / 0.18 | — | 11.23 | 0.15 |
-| Assembly · ASuite | 2.57 / 1.44 | +247.5% | 0.18 / 0.12 | −51.4% | 2.97 | 0.51 |
-| Rattle · general † | 37.77 / 40.29 | — | 27.13 / 26.31 | — | 5.74 | 1.04 |
-| Rattle · RattleSuite † | 39.63 / 39.23 | +1.0% | 26.10 / 26.31 | −1.9% | 5.75 | 1.04 |
+| Rust · general | 9.86 / 12.46 | — | 12.06 / 12.20 | — | 9.01 | 10.37 |
+| Rust · FrankenSuite | 15.22 / 14.86 | +34.8% | 13.93 / 13.94 | +14.9% | 40.94 | 56.91 |
+| Rust · RSuite | 13.66 / 13.26 | +20.6% | 11.30 / 10.96 | −8.2% | 7.33 | 8.77 |
+| Blood · general | 27.35 / 22.61 | — | 25.47 / 20.25 | — | 27.06 | 3.53 |
+| Blood · BSuite | 27.55 / 25.24 | +5.7% | 25.17 / 24.51 | +8.7% | 27.08 | 3.53 |
+| Assembly · general | 0.29 / 0.33 | — | 0.09 / 0.13 | — | 11.58 | 0.15 |
+| Assembly · ASuite | 0.85 / 1.05 | +204.0% | 0.08 / 0.08 | −29.9% | 2.97 | 0.51 |
+| Rattle · general † | 38.66 / 39.30 | — | 26.19 / 26.41 | — | 5.75 | 1.04 |
+| Rattle · RattleSuite † | 41.28 / 39.34 | +3.4% | 25.97 / 25.28 | −2.6% | 5.75 | 1.04 |
 
 † Both Rattle builds include proof and verdict generation on a Core i7-10700 workstation with four Bazel jobs. The laptop reached its 8.5 GiB limit while preparing the compiler. Compare Rattle compile times only with one another.
 
 The seven other builds used an Intel Core Ultra 7 258V laptop. Cargo and Make had two jobs each. Blood used its release compiler and a fresh object cache. **All nine reading benchmarks ran on that laptop**, on a single logical CPU under Linux. These measurements describe one setup. Shared libraries, the OS file cache, power management and competing processes affect them.
 
-The laptop was on AC power with other applications running. Two passes give a rough estimate. For reading times, check [all four blocks](measurements.md#reading-times-by-block) and the [paired results](measurements.md#how-often-did-the-second-build-win) before interpreting small gaps.
+The laptop was on AC power. During the four reading blocks, the seven CPUs outside the benchmark averaged [between 7.2% and 8.0% utilization](load.json). Both build passes ran separately from the reading tests. See [all four blocks](measurements.md#reading-times-by-block) and the [paired results](measurements.md#how-often-did-the-second-build-win) before interpreting small gaps.
 
 The [build records](builds.json) include executable hashes for both passes. All nine first-pass project hashes match the [reading trials](run.json).
 
@@ -30,15 +30,15 @@ Each column compares median times with the fastest reader for that task.
 
 | Reader | Open | Find | Text | Rabbit | Jungle |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Assembly · ASuite | <1% | **0%** | **0%** | **0%** | +16% |
-| Rust · general | +82% | +69% | +6% | +6% | **0%** |
-| Rust · RSuite | +81% | +83% | +5% | +3% | +1% |
-| Blood · BSuite | **0%** | +358% | +48% | +69% | +61% |
-| Blood · general | +74% | +363% | +80% | +92% | +65% |
-| Rattle · RattleSuite | +170% | +66% | +78% | +71% | +82% |
-| Rattle · general | +175% | +49% | +79% | +76% | +96% |
-| Assembly · general | +188% | +158% | +55% | +126% | +174% |
-| Rust · FrankenSuite | +176% | +194% | +75% | +217% | +278% |
+| Assembly · ASuite | **0%** | **0%** | +16% | +3% | +23% |
+| Rust · RSuite | +80% | +89% | **0%** | **0%** | **0%** |
+| Rust · general | +97% | +117% | +10% | +4% | <1% |
+| Blood · BSuite | +1% | +419% | +40% | +58% | +64% |
+| Blood · general | +61% | +459% | +64% | +59% | +64% |
+| Rattle · RattleSuite | +166% | +86% | +68% | +40% | +66% |
+| Rattle · general | +167% | +77% | +64% | +42% | +71% |
+| Assembly · general | +180% | +201% | +58% | +97% | +156% |
+| Rust · FrankenSuite | +177% | +267% | +84% | +198% | +264% |
 
 ## Searching 100 books
 
@@ -46,21 +46,22 @@ One extra check per build, in milliseconds. The reader imports a watched folder,
 
 | Reader | Import | Show library | Find result | Jump |
 | --- | ---: | ---: | ---: | ---: |
-| Rust · general | 357.6 | 2.2 | 423.7 | 20.3 |
-| Blood · general | 636.7 | 0.4 | 235.6 | 16.5 |
-| Rattle · general | 347.5 | 2.0 | 312.8 | 30.7 |
-| Assembly · general | 687.8 | 2.0 | 483.4 | 30.6 |
-| Rust · FrankenSuite | 830.3 | 7.6 | 702.4 | 126.6 |
-| Rust · RSuite | 578.1 | 0.9 | 516.4 | 24.9 |
-| Blood · BSuite | 639.2 | 0.5 | 235.0 | 26.0 |
-| Rattle · RattleSuite | 207.1 | 0.4 | 205.3 | 16.6 |
-| Assembly · ASuite | 255.9 | 0.2 | 322.5 | 13.2 |
+| Rust · general | 193.4 | 0.9 | 333.8 | 11.3 |
+| Blood · general | 312.5 | 0.4 | 232.1 | 16.3 |
+| Rattle · general | 128.5 | 0.1 | 119.7 | 10.4 |
+| Assembly · general | 217.1 | 0.1 | 242.2 | 10.2 |
+| Rust · FrankenSuite | 312.5 | 1.6 | 402.8 | 110.7 |
+| Rust · RSuite | 173.2 | 0.3 | 334.9 | 11.1 |
+| Blood · BSuite | 312.3 | 0.3 | 227.5 | 14.2 |
+| Rattle · RattleSuite | 127.9 | 0.1 | 129.5 | 10.4 |
+| Assembly · ASuite | 153.1 | 0.1 | 242.4 | 8.7 |
 
 ## What tuning changed
 
 These [development measurements](tuning.json) are separate from the ranking.
 
-* **FrankenSuite** cut the median wait from 1,195 to 725 ms in a separate [lab-2](https://github.com/odcpw/leafline-lab/tree/lab-2) comparison. It won all eight pairs. Across 18 JPEG page turns the gap between placing the image and drawing its cells fell from about 100 ms to under 1 ms. All eight picture frames matched pixel for pixel. The reader still uses FrankenTUI, FrankenManim, FrankenSearch and FrankenSQLite.
+* **FrankenSuite** cut median wait from 729 to 377 ms in eight paired runs against the [earlier reader](https://github.com/odcpw/leafline-lab/tree/a939867e5dee3422a9c8183287a594167347eed8). All eight displayed frames matched pixel for pixel. The delay between placing an image and drawing its cells fell from about 101 ms to under 1 ms.
+* **The two illustrated books** accounted for 76% of FrankenSuite’s extra wait over general Rust when summed across the 36 rounds. In a separate 12-pair check, encoding three illustrations as PNG took 94.1 ms of CPU time with FrankenManim and 7.4 ms with Rust’s `image` library. Compression alone took 87.8 ms in FrankenManim.
 * **Rust** rendered the first page while preparing the thumbnail. The score waits for both.
 * **Blood** decoded native illustrations once. Two *Jungle Book* page turns fell from 71 to 60 ms in general Blood and 78 to 65 ms in BSuite.
 * **Rattle** spent 148 of 225 sampled frames in JPEG handling on *Wind*. Both builds gained a contiguous luminance path. RattleSuite adds SIMD chroma interpolation.

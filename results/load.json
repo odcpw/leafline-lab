@@ -1,0 +1,57 @@
+{
+  "reading_blocks": [
+    {
+      "block": "first-forward",
+      "samples": 104,
+      "on_ac": true,
+      "prior_cpu_percent": 8.6,
+      "other_cpus_percent": 7.8,
+      "highest_15s_other_cpus_percent": 9.8,
+      "memory_pressure_percent": 0.0,
+      "io_pressure_percent": 0.45,
+      "mean_temperature_c": 53.2,
+      "peak_temperature_c": 65,
+      "accepted": true
+    },
+    {
+      "block": "first-reverse",
+      "samples": 105,
+      "on_ac": true,
+      "prior_cpu_percent": 9.7,
+      "other_cpus_percent": 8.0,
+      "highest_15s_other_cpus_percent": 13.5,
+      "memory_pressure_percent": 0.0,
+      "io_pressure_percent": 0.45,
+      "mean_temperature_c": 51.4,
+      "peak_temperature_c": 63,
+      "accepted": true
+    },
+    {
+      "block": "second-forward",
+      "samples": 105,
+      "on_ac": true,
+      "prior_cpu_percent": 8.9,
+      "other_cpus_percent": 7.3,
+      "highest_15s_other_cpus_percent": 8.0,
+      "memory_pressure_percent": 0.0,
+      "io_pressure_percent": 0.42,
+      "mean_temperature_c": 52.8,
+      "peak_temperature_c": 63,
+      "accepted": true
+    },
+    {
+      "block": "second-reverse",
+      "samples": 104,
+      "on_ac": true,
+      "prior_cpu_percent": 9.6,
+      "other_cpus_percent": 7.2,
+      "highest_15s_other_cpus_percent": 8.8,
+      "memory_pressure_percent": 0.0,
+      "io_pressure_percent": 0.36,
+      "mean_temperature_c": 52.0,
+      "peak_temperature_c": 65,
+      "accepted": true
+    }
+  ],
+  "compilation_on_ac": true
+}
