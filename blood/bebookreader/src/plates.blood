@@ -121,6 +121,7 @@ priv fn open_figure(mut d: Desk, index: u64) needs { SystemFonts, std.sys.Fs } {
     }
     if d.picture.width == 0 { d.message = "Cannot decode this illustration"; return }
     d.plate += 1
+    d.picture_index = index
     let block = d.book.chapters[d.here.chapter].figures[index].block
     d.alt = d.book.chapters[d.here.chapter].blocks[block].clone()
     if d.native { d.panel = .Picture }

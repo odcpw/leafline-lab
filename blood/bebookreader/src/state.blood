@@ -27,6 +27,7 @@ pub struct Desk {
     generation: u64 = 1,
     plate: u64 = 1,
     picture: Jacket = Jacket {},
+    picture_index: u64 = 0,
     alt: str = "",
     dimensions: Vec<(u64,u64)> = [],
     pictures: Map<u64,Jacket> = Map.new(),

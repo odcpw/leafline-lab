@@ -305,7 +305,17 @@ priv fn drawer(mut g: terminal.Grid, mut images: Images, mut zones: Vec<Zone>, d
             show_art(mut g, mut images, d.art, PLATE_ID, d.plate, left, a.y + 3, width, a.h - 6, p)
         } else {
             write_at(mut g, left, last - 1, width, d.alt, p.subtle())
-            show_art(mut g, mut images, d.picture, PLATE_ID, d.plate, left, a.y + 3, width, a.h - 6, p)
+            // Inline plates and the modal use the same 1800px PNG. Reposition
+            // that upload while it belongs to this book, chapter and figure.
+            let token = "${d.generation}:${d.here.chapter}:${d.picture_index}"
+            let id = for tile in images.tiles {
+                if tile.id >= 0x140000 && tile.token == token { break tile.id }
+            } else { 0u32 }
+            if id != 0 {
+                show_tile(mut g, mut images, d.picture, id, token, left, a.y + 3, width, a.h - 6, p)
+            } else {
+                show_art(mut g, mut images, d.picture, PLATE_ID, d.plate, left, a.y + 3, width, a.h - 6, p)
+            }
         }
         if drawn { zone(mut zones, left, last, width, 1, .Shortcut(terminal.KEY_ENTER)) }
         else { write_at(mut g, left, a.y + 3, width, "Image unavailable", p.subtle()) }
