@@ -13,6 +13,20 @@ TEXT = {'Open': 'large_first_ms', 'Find 1': 'large_query_ms', 'Jump 1': 'large_j
         'Find 2': 'large_second_query_ms', 'Jump 2': 'large_second_jump_ms'}
 
 
+TASKS = {
+    'Open': ('fresh_prose_png_ms',),
+    'Find': ('warm_opening_ms', 'warm_page_ms', 'warm_open_find_ms', 'warm_find_ms'),
+    'Text': ('large_first_ms', 'large_open_find_ms', 'large_query_ms', 'large_jump_ms',
+             'large_second_find_ms', 'large_second_query_ms', 'large_second_jump_ms'),
+    'Rabbit': tuple('peter-rabbit_' + stage + '_ms' for stage in ('open', 'page2', 'page3', 'enlarge')),
+    'Jungle': tuple('jungle-book_' + stage + '_ms' for stage in ('open', 'page2', 'page3', 'enlarge')),
+}
+
+
+def totals(sample):
+    return [sum(sample[k] for k in task) for task in TASKS.values()]
+
+
 def table(fields, body, *, last=False):
     def write(row):
         print('| ' + ' | '.join(str(v) for v in row) + ' |')
@@ -121,24 +135,20 @@ def report(run):
           ([k, *(f'{v[b + "_preview_" + m + "_kib"]/1024:.2f}'
                  for b in ('peter-rabbit', 'jungle-book') for m in ('rss', 'pss'))]
            for k, v in stats.items()))
-    print('## Within-round changes\n')
-    print('Each row compares the second build with the first. Negative changes favor the second build. '
-          'The ranges show the middle half of paired percentage changes. '
-          'Wins count strictly lower values.\n')
-    metrics = {**LATENCY, **{'TXT ' + key: TEXT[key] for key in ('Find 1', 'Find 2')},
-               'Rabbit JPEG': 'peter-rabbit_page2_ms', 'Rabbit PNG': 'peter-rabbit_page3_ms',
-               'Jungle JPEG': 'jungle-book_page3_ms', 'Jungle preview': 'jungle-book_enlarge_ms',
-               'Reopen': 'resume_reopen_ms', 'Idle PSS': 'warm_idle_pss_kib'}
+    print('## How often did the second build win?\n')
+    print('For each pair, compare the five-task totals within the same round. '
+          'Negative percentages mean the second build finished faster. '
+          'The range covers the middle half of the paired changes.\n')
     rows = []
     for left, right in PAIRS:
         if left not in trials or right not in trials:
             continue
-        for name, key in metrics.items():
-            ratios = [100 * (b[key]/a[key]-1) for a, b in zip(trials[left], trials[right])]
-            lo, mid, hi = quantiles(ratios, n=4, method='inclusive')
-            rows.append([f'{left} → {right}', name, f'{mid:+.1f}%', f'{lo:+.1f}% to {hi:+.1f}%',
-                         f'{sum(v<0 for v in ratios)}/{n}'])
-    table(['Pair', 'Measure', 'Median change', 'Middle half', 'Wins'], rows, last=True)
+        ratio = [100*(sum(totals(b))/sum(totals(a))-1)
+                 for a, b in zip(trials[left], trials[right])]
+        lo, mid, hi = quantiles(ratio, n=4, method='inclusive')
+        rows.append([f'{left} → {right}', f'{mid:+.1f}%', f'{lo:+.1f}% to {hi:+.1f}%',
+                     f'{sum(x<0 for x in ratio)}/{n}'])
+    table(['Pair', 'Median change', 'Middle half', 'Wins'], rows, last=True)
 
 
 if __name__ == '__main__':

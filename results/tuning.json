@@ -1,0 +1,210 @@
+{
+  "notes": "Exploratory development runs on the laptop. Different builds and launch conditions. Keep these separate from the ranked trials. Values in milliseconds except sample counts.",
+  "rust": {
+    "scenario": "Time to opening prose of The Wind in the Willows, before and after moving thumbnail work to the background in the general build.",
+    "synchronous": {
+      "fresh_opening_ms": [
+        129.428161,
+        122.922966,
+        130.538957,
+        178.442557
+      ],
+      "fresh_prose_png_ms": [
+        129.470021,
+        122.970028,
+        130.588713,
+        178.517898
+      ]
+    },
+    "background": {
+      "fresh_opening_ms": [
+        20.795651,
+        19.574764,
+        25.271056,
+        25.057929
+      ],
+      "fresh_prose_png_ms": [
+        109.134202,
+        91.347369,
+        140.532415,
+        148.448842
+      ]
+    }
+  },
+  "blood": {
+    "scenario": "Two illustrated page turns in The Jungle Book before and after reusing a decoded raster for native-size presentation. Twelve paired trials in alternating order per build.",
+    "blood": {
+      "before": [
+        64.36838,
+        64.78842,
+        67.859871,
+        68.015289,
+        67.771902,
+        77.288585,
+        46.509889,
+        79.853036,
+        79.65617,
+        75.108132,
+        73.3671,
+        82.475459
+      ],
+      "after": [
+        55.242562,
+        55.986396,
+        57.046925,
+        57.478016,
+        60.893472,
+        58.967186,
+        59.876872,
+        65.516895,
+        63.813815,
+        63.701651,
+        65.403103,
+        81.551611
+      ]
+    },
+    "bsuite": {
+      "before": [
+        77.662924,
+        77.584758,
+        92.238474,
+        85.393838,
+        75.149536,
+        78.363839,
+        72.12115,
+        78.816678,
+        83.227738,
+        74.514361,
+        70.48915,
+        68.751792
+      ],
+      "after": [
+        67.954542,
+        73.398501,
+        47.604694,
+        70.448682,
+        64.561999,
+        65.090088,
+        62.832673,
+        69.190947,
+        71.617666,
+        61.315133,
+        62.048625,
+        62.422676
+      ]
+    }
+  },
+  "rattle": {
+    "scenario": "Debugger samples while inspecting each full EPUB before tuning the JPEG chroma path. Counts are samples, not timings.",
+    "the-wind-in-the-willows": {
+      "total": 225,
+      "jpeg": 148
+    },
+    "peter-rabbit": {
+      "total": 37,
+      "jpeg": 24
+    },
+    "jungle-book": {
+      "total": 74,
+      "jpeg": 32,
+      "plane_sample": 18
+    }
+  },
+  "assembly": {
+    "scenario": "100-book folder scan. Compare periodic polling with immediate wake-up. Separate input runs time Ctrl+L to the path prompt while importing.",
+    "import_tmpfs_ms": {
+      "assembly": {
+        "before": [
+          1643.945339,
+          1499.325511,
+          1502.335148
+        ],
+        "after": [
+          511.681289,
+          194.602961,
+          194.186088
+        ]
+      },
+      "asuite": {
+        "before": [
+          2040.222989,
+          2005.435121,
+          1926.75153
+        ],
+        "after": [
+          275.239017,
+          175.672937,
+          175.44944
+        ]
+      }
+    },
+    "prompt_tmpfs_ms": {
+      "assembly": {
+        "before": [
+          6.846792,
+          6.814606,
+          9.750612,
+          4.087807,
+          5.134914
+        ],
+        "after": [
+          0.106733,
+          0.111881,
+          0.532884,
+          1.395178,
+          5.688272
+        ]
+      },
+      "asuite": {
+        "before": [
+          0.105654,
+          1.716026,
+          0.109759,
+          0.599869,
+          0.643418
+        ],
+        "after": [
+          0.817262,
+          2.131012,
+          0.09972,
+          0.458038,
+          0.1101
+        ]
+      }
+    },
+    "prompt_disk_ms": {
+      "assembly": {
+        "before": [
+          7.488801,
+          12.324431,
+          8.448753,
+          11.41261,
+          11.453858
+        ],
+        "after": [
+          19.719359,
+          15.240618,
+          15.229971,
+          17.852236,
+          18.375894
+        ]
+      },
+      "asuite": {
+        "before": [
+          2.922412,
+          3.709986,
+          3.06145,
+          5.545353,
+          3.340602
+        ],
+        "after": [
+          4.241831,
+          5.057346,
+          10.06744,
+          7.712164,
+          5.653394
+        ]
+      }
+    }
+  }
+}

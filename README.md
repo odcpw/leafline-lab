@@ -1,43 +1,45 @@
 # Leafline Lab
 
-One terminal ebook reader. Four languages. Thirteen builds.
+**Does writing your own libraries make an ebook reader faster?**
 
-Does writing your own libraries make reading faster? **Optimized assembly led overall.** Blood nearly matched it on a new book. Rattle was quick once the cover was cached.
+**Assembly with ASuite was fastest.** Compared with the general build in each language, ASuite cut the wait by 55%, BSuite by 12% and RSuite by 6%. Rattle was effectively tied. [Paired results](results/measurements.md#how-often-did-the-second-build-win)
 
-[Download for Linux x86-64](https://github.com/odcpw/leafline-lab/releases/download/lab-1/leafline-lab-linux-x86_64.tar.gz) · [Chart](assets/reading-times.png) · [Compile times and memory](results/) · [How we measured](bench/)
+[Download for Linux x86-64](https://github.com/odcpw/leafline-lab/releases/download/lab-2/leafline-lab-linux-x86_64.tar.gz) · [Shareable chart](assets/reading-times.png) · [Compile times and memory](results/) · [Libraries](LIBRARIES.md)
+
+## Reading speed
+
+Median wait in milliseconds over 18 rounds on one laptop. Lower is faster.
+
+| # | Reader | Open | Find | Text | Rabbit | Jungle | Total |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Assembly · ASuite | 33.9 | 6.9 | 18.2 | 20.7 | 57.9 | **137.4** |
+| 2 | Rust · RSuite | 60.7 | 12.9 | 17.3 | 20.0 | 47.0 | **156.9** |
+| 3 | Rust · general | 66.6 | 14.6 | 18.7 | 20.9 | 46.7 | **166.5** |
+| 4 | Blood · BSuite | 34.8 | 34.9 | 22.9 | 31.9 | 76.4 | **199.9** |
+| 5 | Blood · general | 55.3 | 37.3 | 27.8 | 31.5 | 76.1 | **227.3** |
+| 6 | Rattle · RattleSuite | 89.6 | 11.7 | 27.6 | 28.5 | 78.4 | **235.4** |
+| 7 | Rattle · general | 90.0 | 11.4 | 27.1 | 28.8 | 80.4 | **237.5** |
+| 8 | Assembly · general | 95.5 | 20.4 | 26.4 | 40.4 | 121.2 | **302.8** |
+| 9 | Rust · FrankenSuite | 97.5 | 26.9 | 37.7 | 170.3 | 401.3 | **732.9** |
+
+- **Open** starts *The Wind in the Willows* and saves the cover. **Find** reopens it, turns a page and searches.
+- **Text** opens *Moby-Dick* and jumps to two search results.
+- **Rabbit** and **Jungle** each open an illustrated book, turn two pages and enlarge a picture.
+
+**Total** adds the five waits in each round before taking the median. Pictures count heavily. [How we measured](bench/) · [100-book search](results/#searching-100-books)
 
 ## Try it
 
-Unpack the download, enter `leafline-lab` and run `./leafline try`. Press **Space** to turn a page, **/** to find `sixpence` and **q** to quit.
+Unpack the download and enter `leafline-lab`. It includes the source for all nine builds, [100 public-domain books](assets/BOOK-LICENSE.md) and three ready-to-run readers for x86-64-v3 Linux. Use Python 3.11+ and a Kitty-compatible terminal for pictures.
 
-The download includes the source for all 13 builds, a sample book and five ready-to-run builds marked ★. Requires x86-64-v3 Linux and Python 3.11+.
+```sh
+./leafline try asuite jungle
+./leafline try rattle rabbit
+./leafline try rattlesuite moby
+```
 
-Build from source · [Assembly](assembly/) · [Blood](blood/) · [Rattle](rattle/) · [Rust](rust/)
+**Space** turns a page, **i** enlarges an illustration, **/** searches and **q** quits. Each demo uses a temporary profile.
 
-## Which build responds fastest?
+Build from source · [Rust](rust/) · [Blood](blood/) · [Rattle](rattle/) · [Assembly](assembly/)
 
-1. **New book** — Open *The Wind in the Willows* and prepare its cover.
-2. **Page + find** — Open with the cover cached, turn a page and find “sixpence”.
-3. **Text file** — Open a long text file, search twice and jump to both hits.
-
-Median wait in **milliseconds** over 26 rounds on one laptop. Lower is faster.
-
-| # | Build | New book | Page + find | Text file | Total |
-| ---: | :--- | ---: | ---: | ---: | ---: |
-| 1 | [Assembly · ASuite optimized](assembly/) ★ | 34.2 | 6.2 | 12.8 | **53.0** |
-| 2 | [Assembly · ASuite](assembly/) ★ | 37.8 | 10.9 | 11.5 | **60.2** |
-| 3 | [Blood · BSuite](blood/) | 34.8 | 34.6 | 14.2 | **83.1** |
-| 4 | [Blood · original](blood/) | 55.3 | 36.4 | 14.1 | **105.0** |
-| 5 | [Rattle · RattleSuite](rattle/) ★ | 91.0 | 10.9 | 12.5 | **114.2** |
-| 6 | [Rust · RSuite + shelf](rust/) | 62.8 | 16.0 | 39.2 | **117.9** |
-| 7 | [Rust · RSuite](rust/) | 69.3 | 22.8 | 47.6 | **138.9** |
-| 8 | [Assembly · system](assembly/) | 98.8 | 26.3 | 20.3 | **145.0** |
-| 9 | [Rattle · scalar](rattle/) ★ | 157.0 | 10.9 | 12.5 | **179.5** |
-| 10 | [Rust · FrankenSuite](rust/) | 99.0 | 28.8 | 55.3 | **183.2** |
-| 11 | [Rattle · original](rattle/) ★ | 160.5 | 11.2 | 12.1 | **183.5** |
-| 12 | [Rust · original](rust/) | 83.5 | 82.2 | 47.9 | **213.6** |
-| 13 | [Rust · FrankenSearch](rust/) | 83.5 | 87.9 | 54.7 | **225.8** |
-
-We added the three waits in each round, then took the median. Close finishes can swap places. The ranking covers these tasks only. [Feature differences](results/#coverage)
-
-Run `./leafline rank` for the build names. `./leafline try rattlesuite` opens a temporary profile. If a build is missing, `try` builds it locally and may download dependencies.
+All nine passed the same reading checks. The [feature limits](results/#what-matched) include Rattle’s keyboard-only interface. [Source notices](NOTICE.md)

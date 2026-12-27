@@ -1,62 +1,92 @@
 # Leafline results
 
-26 measured rounds per build. Times are medians in milliseconds. Lower is faster.
+18 measured rounds per build. Times are medians in milliseconds. Lower is faster.
 
-## EPUB with illustrated cover
+## The Wind in the Willows
 
 | Build | First text | Text + PNG | Cached text | Page | Find | Inspect |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| rust | 83.495 | 83.533 | 79.992 | 1.229 | 0.809 | 75.013 |
-| rsuite | 69.314 | 69.348 | 20.457 | 1.380 | 0.459 | 59.746 |
-| rsuite-shelf | 62.760 | 62.796 | 14.834 | 0.411 | 0.425 | 59.134 |
-| frankensearch | 83.422 | 83.458 | 79.549 | 1.416 | 6.513 | 74.341 |
-| frankensuite | 98.924 | 98.964 | 21.147 | 1.191 | 6.183 | 89.187 |
-| blood | 55.221 | 55.259 | 34.632 | 0.276 | 1.136 | 55.242 |
-| bsuite | 34.743 | 34.771 | 33.796 | 0.302 | 0.342 | 33.949 |
-| assembly | 98.798 | 98.836 | 24.737 | 0.171 | 1.195 | 98.833 |
-| asuite | 37.722 | 37.761 | 9.578 | 0.180 | 0.677 | 36.141 |
-| next | 7.305 | 34.151 | 5.956 | 0.114 | 0.094 | 31.067 |
-| rattle | 160.423 | 160.460 | 9.574 | 0.380 | 0.866 | 162.093 |
-| scalar | 156.990 | 157.028 | 9.390 | 0.341 | 0.887 | 158.042 |
-| rattlesuite | 90.936 | 90.977 | 9.661 | 0.380 | 0.787 | 91.158 |
+| rust | 14.057 | 66.614 | 12.670 | 0.540 | 0.929 | 62.697 |
+| blood | 55.161 | 55.258 | 34.995 | 0.344 | 1.722 | 55.707 |
+| rattle | 89.837 | 89.980 | 9.908 | 0.596 | 0.600 | 88.877 |
+| assembly | 19.865 | 95.498 | 20.038 | 0.122 | 0.103 | 91.652 |
+| frankensuite | 24.365 | 97.518 | 20.253 | 1.515 | 4.784 | 87.849 |
+| rsuite | 13.063 | 60.703 | 11.713 | 0.432 | 0.411 | 57.479 |
+| bsuite | 34.673 | 34.767 | 33.945 | 0.336 | 0.288 | 33.497 |
+| rattlesuite | 89.404 | 89.578 | 9.962 | 0.476 | 1.190 | 88.036 |
+| asuite | 7.928 | 33.929 | 6.666 | 0.100 | 0.093 | 29.929 |
 
-## Generated TXT, two different queries in one session
+## Moby-Dick
 
 | Build | Open | Find 1 | Jump 1 | Find 2 | Jump 2 |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| rust | 42.898 | 0.847 | 1.570 | 0.686 | 1.576 |
-| rsuite | 42.586 | 0.431 | 1.638 | 0.588 | 1.494 |
-| rsuite-shelf | 36.538 | 0.510 | 0.352 | 0.876 | 0.437 |
-| frankensearch | 42.897 | 8.081 | 1.224 | 0.777 | 1.323 |
-| frankensuite | 42.786 | 8.294 | 1.204 | 0.972 | 1.243 |
-| blood | 12.315 | 0.296 | 0.165 | 0.519 | 0.181 |
-| bsuite | 12.299 | 0.342 | 0.148 | 0.653 | 0.183 |
-| assembly | 14.861 | 0.546 | 0.481 | 2.363 | 1.673 |
-| asuite | 8.132 | 0.744 | 0.561 | 0.632 | 0.625 |
-| next | 6.570 | 0.088 | 0.674 | 0.083 | 0.781 |
-| rattle | 6.769 | 0.407 | 1.878 | 0.624 | 2.036 |
-| scalar | 6.808 | 0.436 | 2.235 | 0.596 | 2.220 |
-| rattlesuite | 6.645 | 0.383 | 2.223 | 0.599 | 2.305 |
+| rust | 15.363 | 0.677 | 0.566 | 0.853 | 0.560 |
+| blood | 19.980 | 3.464 | 0.194 | 3.704 | 0.211 |
+| rattle | 13.201 | 1.769 | 5.067 | 2.035 | 4.874 |
+| assembly | 17.733 | 0.098 | 1.790 | 0.109 | 3.192 |
+| frankensuite | 23.332 | 9.190 | 1.555 | 0.757 | 1.704 |
+| rsuite | 14.353 | 0.703 | 0.355 | 0.734 | 0.305 |
+| bsuite | 19.479 | 0.602 | 0.170 | 1.508 | 0.188 |
+| rattlesuite | 13.398 | 2.406 | 4.955 | 2.306 | 4.553 |
+| asuite | 11.834 | 0.067 | 1.425 | 0.079 | 1.313 |
+
+## The Tale of Peter Rabbit
+
+| Build | Cover | First picture | Second picture | Enlarge | CPU |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| rust | 15.546 | 3.895 | 1.140 | 0.501 | 18.124 |
+| blood | 22.332 | 7.179 | 1.235 | 0.798 | 29.277 |
+| rattle | 17.683 | 9.355 | 1.724 | 0.223 | 23.066 |
+| assembly | 27.647 | 11.463 | 1.178 | 0.282 | 38.052 |
+| frankensuite | 40.265 | 126.696 | 2.981 | 0.849 | 70.707 |
+| rsuite | 14.755 | 3.734 | 1.176 | 0.530 | 16.824 |
+| bsuite | 22.441 | 7.317 | 1.197 | 0.621 | 29.827 |
+| rattlesuite | 17.740 | 8.670 | 1.712 | 0.202 | 22.460 |
+| asuite | 14.583 | 5.120 | 0.803 | 0.390 | 17.080 |
+
+## The Jungle Book
+
+| Build | Cover | First picture | Second picture | Enlarge | CPU |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| rust | 19.221 | 16.392 | 10.821 | 0.331 | 37.123 |
+| blood | 37.149 | 20.488 | 18.141 | 0.790 | 69.380 |
+| rattle | 26.248 | 29.527 | 24.817 | 0.150 | 63.693 |
+| assembly | 31.923 | 47.570 | 36.528 | 5.019 | 108.934 |
+| frankensuite | 45.124 | 184.368 | 171.736 | 0.801 | 198.395 |
+| rsuite | 18.721 | 17.238 | 11.076 | 0.371 | 37.093 |
+| bsuite | 36.743 | 20.678 | 18.103 | 0.924 | 70.005 |
+| rattlesuite | 24.762 | 28.379 | 24.803 | 0.146 | 61.376 |
+| asuite | 15.130 | 20.545 | 16.813 | 5.704 | 43.133 |
+
+## Returning to a book
+
+| Build | Bookmark | Save note | Reopen | Read notes |
+| :--- | ---: | ---: | ---: | ---: |
+| rust | 0.246 | 0.599 | 12.880 | 0.175 |
+| blood | 0.196 | 0.337 | 35.516 | 0.136 |
+| rattle | 0.413 | 0.301 | 9.567 | 0.100 |
+| assembly | 0.100 | 0.106 | 19.896 | 0.194 |
+| frankensuite | 1.182 | 1.495 | 19.307 | 0.327 |
+| rsuite | 0.228 | 0.680 | 11.866 | 0.189 |
+| bsuite | 0.259 | 0.337 | 33.626 | 0.127 |
+| rattlesuite | 0.291 | 0.258 | 9.641 | 0.105 |
+| asuite | 0.108 | 0.097 | 7.261 | 0.245 |
 
 ## First text and thumbnail ready, by block
 
-Both blocks ran on the same CPU. Many times fell in the second block. Use the paired changes below when comparing builds.
+The second block reverses the build order of the first.
 
 | Build | Forward | Reverse |
 | :--- | ---: | ---: |
-| rust | 89.774 | 82.789 |
-| rsuite | 74.572 | 68.438 |
-| rsuite-shelf | 68.067 | 62.005 |
-| frankensearch | 88.018 | 82.594 |
-| frankensuite | 102.032 | 98.687 |
-| blood | 70.541 | 54.762 |
-| bsuite | 41.059 | 34.268 |
-| assembly | 101.847 | 97.970 |
-| asuite | 43.796 | 37.362 |
-| next | 48.315 | 33.684 |
-| rattle | 180.639 | 159.808 |
-| scalar | 200.330 | 155.861 |
-| rattlesuite | 106.669 | 90.387 |
+| rust | 66.148 | 68.133 |
+| blood | 54.259 | 56.440 |
+| rattle | 89.379 | 93.193 |
+| assembly | 95.329 | 96.319 |
+| frankensuite | 96.710 | 105.308 |
+| rsuite | 60.627 | 80.191 |
+| bsuite | 33.982 | 35.683 |
+| rattlesuite | 89.099 | 90.089 |
+| asuite | 33.911 | 34.351 |
 
 ## Memory, file sizes and processor time
 
@@ -64,140 +94,39 @@ Memory values are in MiB. The shared files column counts whole mapped library fi
 
 | Build | Executable | Shared files | Idle RSS | Idle PSS | Find RSS | Fresh CPU ms | Cached CPU ms |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| rust | 56.501 | 3.747 | 51.82 | 49.18 | 53.23 | 84.62 | 83.60 |
-| rsuite | 54.831 | 3.747 | 39.91 | 37.25 | 40.78 | 68.79 | 23.13 |
-| rsuite-shelf | 9.680 | 3.747 | 11.03 | 8.53 | 11.07 | 62.09 | 15.52 |
-| frankensearch | 56.763 | 3.747 | 51.83 | 49.18 | 59.99 | 83.48 | 88.15 |
-| frankensuite | 56.886 | 3.747 | 41.18 | 38.55 | 49.25 | 98.71 | 29.88 |
-| blood | 3.522 | 18.411 | 31.27 | 26.54 | 31.27 | 55.38 | 36.33 |
-| bsuite | 3.526 | 18.411 | 31.22 | 26.48 | 31.22 | 35.49 | 34.86 |
-| assembly | 0.131 | 78.338 | 21.29 | 10.84 | 21.29 | 98.99 | 26.12 |
-| asuite | 0.504 | 0.000 | 2.45 | 2.45 | 2.48 | 36.74 | 9.89 |
-| next | 0.512 | 0.000 | 2.97 | 2.97 | 2.98 | 32.57 | 6.69 |
-| rattle | 0.956 | 0.000 | 5.72 | 5.72 | 5.79 | 160.61 | 9.83 |
-| scalar | 1.019 | 0.000 | 5.78 | 5.78 | 5.79 | 157.01 | 9.89 |
-| rattlesuite | 1.020 | 0.000 | 5.78 | 5.78 | 5.79 | 91.64 | 9.83 |
+| rust | 10.359 | 5.394 | 12.71 | 9.04 | 13.16 | 65.12 | 14.10 |
+| blood | 3.530 | 18.411 | 31.27 | 25.52 | 31.27 | 56.22 | 37.27 |
+| rattle | 1.043 | 0.000 | 5.75 | 5.75 | 5.75 | 89.83 | 9.95 |
+| assembly | 0.147 | 78.338 | 21.10 | 7.66 | 21.10 | 93.85 | 22.35 |
+| frankensuite | 56.890 | 3.747 | 40.97 | 38.32 | 43.38 | 97.39 | 28.22 |
+| rsuite | 8.766 | 3.747 | 9.59 | 7.29 | 9.59 | 59.29 | 12.29 |
+| bsuite | 3.526 | 18.411 | 31.22 | 25.50 | 31.22 | 35.17 | 34.78 |
+| rattlesuite | 1.043 | 0.000 | 5.74 | 5.74 | 5.75 | 89.31 | 10.72 |
+| asuite | 0.512 | 0.000 | 2.98 | 2.98 | 2.98 | 31.63 | 7.14 |
 
-## Within-round changes
+## Memory while viewing the enlarged image (MiB)
 
-Each row compares the second build with the first. Negative changes favor the second build. The ranges show the middle half of paired percentage changes. Wins count strictly lower values.
-
-| Pair | Measure | Median change | Middle half | Wins |
+| Build | Rabbit RSS | Rabbit PSS | Jungle RSS | Jungle PSS |
 | :--- | ---: | ---: | ---: | ---: |
-| rust → frankensearch | First text | -0.2% | -2.4% to +2.0% | 14/26 |
-| rust → frankensearch | Text + PNG | -0.2% | -2.3% to +2.0% | 14/26 |
-| rust → frankensearch | Cached text | +0.2% | -4.8% to +1.2% | 13/26 |
-| rust → frankensearch | Page | +7.4% | -5.1% to +24.1% | 8/26 |
-| rust → frankensearch | Find | +745.6% | +586.9% to +874.2% | 0/26 |
-| rust → frankensearch | Inspect | -0.4% | -5.5% to +1.5% | 15/26 |
-| rust → frankensearch | TXT Find 1 | +872.8% | +765.7% to +1051.8% | 0/26 |
-| rust → frankensearch | TXT Find 2 | +12.9% | -11.9% to +51.9% | 10/26 |
-| rust → frankensearch | Idle PSS | +0.1% | -0.2% to +0.7% | 12/26 |
-| frankensearch → frankensuite | First text | +18.9% | +16.2% to +20.7% | 3/26 |
-| frankensearch → frankensuite | Text + PNG | +18.9% | +16.2% to +20.7% | 3/26 |
-| frankensearch → frankensuite | Cached text | -73.5% | -73.8% to -73.0% | 26/26 |
-| frankensearch → frankensuite | Page | -6.0% | -20.4% to +2.1% | 18/26 |
-| frankensearch → frankensuite | Find | -0.3% | -9.9% to +8.8% | 14/26 |
-| frankensearch → frankensuite | Inspect | +19.5% | +18.7% to +21.9% | 2/26 |
-| frankensearch → frankensuite | TXT Find 1 | +1.2% | -4.3% to +10.1% | 12/26 |
-| frankensearch → frankensuite | TXT Find 2 | +25.1% | -12.3% to +74.7% | 11/26 |
-| frankensearch → frankensuite | Idle PSS | -21.7% | -22.0% to -21.3% | 26/26 |
-| rust → frankensuite | First text | +18.0% | +15.2% to +20.5% | 3/26 |
-| rust → frankensuite | Text + PNG | +18.0% | +15.2% to +20.5% | 3/26 |
-| rust → frankensuite | Cached text | -73.5% | -74.8% to -73.0% | 26/26 |
-| rust → frankensuite | Page | -2.1% | -9.4% to +4.7% | 15/26 |
-| rust → frankensuite | Find | +736.8% | +598.9% to +894.6% | 0/26 |
-| rust → frankensuite | Inspect | +19.7% | +14.4% to +22.2% | 5/26 |
-| rust → frankensuite | TXT Find 1 | +923.5% | +734.4% to +1112.3% | 0/26 |
-| rust → frankensuite | TXT Find 2 | +24.1% | -9.6% to +95.1% | 8/26 |
-| rust → frankensuite | Idle PSS | -21.5% | -22.1% to -21.1% | 26/26 |
-| rust → rsuite | First text | -17.5% | -20.0% to -16.5% | 24/26 |
-| rust → rsuite | Text + PNG | -17.5% | -20.0% to -16.5% | 24/26 |
-| rust → rsuite | Cached text | -74.7% | -77.2% to -74.2% | 26/26 |
-| rust → rsuite | Page | +7.8% | -8.8% to +28.6% | 10/26 |
-| rust → rsuite | Find | -44.4% | -57.2% to -20.6% | 22/26 |
-| rust → rsuite | Inspect | -20.7% | -27.0% to -19.1% | 26/26 |
-| rust → rsuite | TXT Find 1 | -44.5% | -55.8% to -27.6% | 23/26 |
-| rust → rsuite | TXT Find 2 | -8.4% | -21.8% to +15.8% | 16/26 |
-| rust → rsuite | Idle PSS | -24.4% | -24.5% to -24.2% | 26/26 |
-| rsuite → rsuite-shelf | First text | -9.2% | -13.1% to -7.1% | 23/26 |
-| rsuite → rsuite-shelf | Text + PNG | -9.2% | -13.1% to -7.1% | 23/26 |
-| rsuite → rsuite-shelf | Cached text | -27.2% | -29.8% to -25.5% | 23/26 |
-| rsuite → rsuite-shelf | Page | -69.4% | -74.5% to -63.4% | 25/26 |
-| rsuite → rsuite-shelf | Find | -11.0% | -29.2% to +7.8% | 16/26 |
-| rsuite → rsuite-shelf | Inspect | -0.9% | -2.6% to +0.4% | 18/26 |
-| rsuite → rsuite-shelf | TXT Find 1 | +4.3% | -4.8% to +29.7% | 11/26 |
-| rsuite → rsuite-shelf | TXT Find 2 | +11.4% | -2.0% to +57.6% | 8/26 |
-| rsuite → rsuite-shelf | Idle PSS | -77.1% | -77.2% to -76.9% | 26/26 |
-| rust → rsuite-shelf | First text | -24.8% | -26.7% to -23.5% | 25/26 |
-| rust → rsuite-shelf | Text + PNG | -24.8% | -26.7% to -23.5% | 25/26 |
-| rust → rsuite-shelf | Cached text | -81.7% | -83.1% to -81.3% | 26/26 |
-| rust → rsuite-shelf | Page | -68.6% | -73.0% to -61.8% | 25/26 |
-| rust → rsuite-shelf | Find | -47.5% | -61.5% to -31.9% | 23/26 |
-| rust → rsuite-shelf | Inspect | -21.8% | -23.2% to -19.7% | 24/26 |
-| rust → rsuite-shelf | TXT Find 1 | -37.5% | -53.9% to -21.8% | 23/26 |
-| rust → rsuite-shelf | TXT Find 2 | +6.0% | -22.6% to +65.0% | 11/26 |
-| rust → rsuite-shelf | Idle PSS | -82.7% | -82.7% to -82.5% | 26/26 |
-| blood → bsuite | First text | -37.6% | -38.7% to -36.4% | 26/26 |
-| blood → bsuite | Text + PNG | -37.6% | -38.7% to -36.4% | 26/26 |
-| blood → bsuite | Cached text | -3.6% | -4.6% to -1.5% | 24/26 |
-| blood → bsuite | Page | -2.1% | -14.7% to +21.4% | 14/26 |
-| blood → bsuite | Find | -74.9% | -81.2% to -59.6% | 25/26 |
-| blood → bsuite | Inspect | -38.6% | -40.1% to -38.2% | 26/26 |
-| blood → bsuite | TXT Find 1 | +17.1% | +5.3% to +36.1% | 4/26 |
-| blood → bsuite | TXT Find 2 | +56.2% | +10.2% to +76.4% | 3/26 |
-| blood → bsuite | Idle PSS | -0.2% | -0.4% to -0.1% | 20/26 |
-| bsuite → next | First text | -80.5% | -81.4% to -77.7% | 26/26 |
-| bsuite → next | Text + PNG | -1.8% | -3.3% to +1.8% | 16/26 |
-| bsuite → next | Cached text | -82.4% | -82.9% to -81.8% | 26/26 |
-| bsuite → next | Page | -61.1% | -74.3% to -53.5% | 25/26 |
-| bsuite → next | Find | -71.8% | -81.4% to -61.4% | 26/26 |
-| bsuite → next | Inspect | -8.8% | -10.4% to -5.7% | 22/26 |
-| bsuite → next | TXT Find 1 | -74.8% | -85.0% to -67.9% | 26/26 |
-| bsuite → next | TXT Find 2 | -89.9% | -93.7% to -81.1% | 23/26 |
-| bsuite → next | Idle PSS | -88.8% | -88.8% to -88.8% | 26/26 |
-| frankensuite → rsuite-shelf | First text | -37.0% | -37.5% to -35.6% | 25/26 |
-| frankensuite → rsuite-shelf | Text + PNG | -36.9% | -37.5% to -35.6% | 25/26 |
-| frankensuite → rsuite-shelf | Cached text | -29.8% | -32.5% to -28.5% | 25/26 |
-| frankensuite → rsuite-shelf | Page | -67.9% | -71.2% to -60.1% | 25/26 |
-| frankensuite → rsuite-shelf | Find | -93.4% | -94.9% to -92.2% | 26/26 |
-| frankensuite → rsuite-shelf | Inspect | -34.1% | -35.7% to -32.7% | 25/26 |
-| frankensuite → rsuite-shelf | TXT Find 1 | -94.3% | -95.0% to -92.2% | 26/26 |
-| frankensuite → rsuite-shelf | TXT Find 2 | -10.3% | -45.1% to +17.2% | 16/26 |
-| frankensuite → rsuite-shelf | Idle PSS | -77.8% | -78.0% to -77.7% | 26/26 |
-| assembly → asuite | First text | -61.7% | -62.4% to -61.2% | 26/26 |
-| assembly → asuite | Text + PNG | -61.7% | -62.3% to -61.2% | 26/26 |
-| assembly → asuite | Cached text | -61.0% | -62.2% to -60.4% | 26/26 |
-| assembly → asuite | Page | +4.8% | -21.3% to +24.9% | 11/26 |
-| assembly → asuite | Find | -41.5% | -50.7% to -22.6% | 24/26 |
-| assembly → asuite | Inspect | -63.3% | -63.8% to -63.0% | 26/26 |
-| assembly → asuite | TXT Find 1 | +31.2% | +16.2% to +71.0% | 3/26 |
-| assembly → asuite | TXT Find 2 | -68.7% | -75.7% to -61.7% | 26/26 |
-| assembly → asuite | Idle PSS | -77.4% | -77.5% to -77.2% | 26/26 |
-| asuite → next | First text | -82.1% | -83.1% to -79.4% | 26/26 |
-| asuite → next | Text + PNG | -10.3% | -12.2% to -7.9% | 24/26 |
-| asuite → next | Cached text | -37.7% | -40.1% to -36.4% | 25/26 |
-| asuite → next | Page | -37.5% | -51.0% to -14.0% | 23/26 |
-| asuite → next | Find | -86.7% | -91.3% to -81.6% | 26/26 |
-| asuite → next | Inspect | -14.9% | -15.6% to -12.2% | 26/26 |
-| asuite → next | TXT Find 1 | -88.6% | -92.2% to -84.8% | 26/26 |
-| asuite → next | TXT Find 2 | -87.7% | -93.1% to -80.9% | 24/26 |
-| asuite → next | Idle PSS | +21.2% | +21.0% to +21.3% | 0/26 |
-| rattle → rattlesuite | First text | -43.4% | -44.0% to -43.0% | 25/26 |
-| rattle → rattlesuite | Text + PNG | -43.4% | -44.0% to -42.9% | 25/26 |
-| rattle → rattlesuite | Cached text | -0.6% | -6.5% to +5.2% | 14/26 |
-| rattle → rattlesuite | Page | -6.3% | -28.9% to +24.9% | 15/26 |
-| rattle → rattlesuite | Find | -8.7% | -28.7% to +17.8% | 15/26 |
-| rattle → rattlesuite | Inspect | -43.8% | -45.6% to -43.5% | 26/26 |
-| rattle → rattlesuite | TXT Find 1 | +11.2% | -20.8% to +35.8% | 9/26 |
-| rattle → rattlesuite | TXT Find 2 | +6.4% | -15.0% to +41.6% | 12/26 |
-| rattle → rattlesuite | Idle PSS | +1.1% | +1.0% to +1.2% | 1/26 |
-| scalar → rattlesuite | First text | -42.1% | -43.5% to -41.3% | 25/26 |
-| scalar → rattlesuite | Text + PNG | -42.1% | -43.5% to -41.3% | 25/26 |
-| scalar → rattlesuite | Cached text | +2.8% | -0.5% to +7.4% | 9/26 |
-| scalar → rattlesuite | Page | +6.0% | -8.2% to +23.0% | 7/26 |
-| scalar → rattlesuite | Find | -7.5% | -33.7% to +25.1% | 15/26 |
-| scalar → rattlesuite | Inspect | -42.0% | -42.8% to -40.7% | 26/26 |
-| scalar → rattlesuite | TXT Find 1 | -0.7% | -21.5% to +11.9% | 13/26 |
-| scalar → rattlesuite | TXT Find 2 | +1.3% | -16.5% to +17.0% | 13/26 |
-| scalar → rattlesuite | Idle PSS | +0.0% | -0.1% to +0.1% | 7/26 |
+| rust | 12.55 | 8.87 | 18.12 | 14.49 |
+| blood | 16.15 | 10.33 | 33.27 | 27.50 |
+| rattle | 12.62 | 12.62 | 34.20 | 34.20 |
+| assembly | 21.67 | 7.98 | 28.27 | 14.58 |
+| frankensuite | 47.35 | 44.69 | 65.08 | 62.43 |
+| rsuite | 9.59 | 7.29 | 15.12 | 12.80 |
+| bsuite | 16.10 | 10.29 | 33.29 | 27.50 |
+| rattlesuite | 12.62 | 12.62 | 34.20 | 34.20 |
+| asuite | 2.41 | 2.41 | 6.48 | 6.48 |
+
+## How often did the second build win?
+
+For each pair, compare the five-task totals within the same round. Negative percentages mean the second build finished faster. The range covers the middle half of the paired changes.
+
+| Pair | Median change | Middle half | Wins |
+| :--- | ---: | ---: | ---: |
+| rust → frankensuite | +341.0% | +337.8% to +364.5% | 0/18 |
+| rust → rsuite | -5.8% | -6.3% to +14.0% | 13/18 |
+| frankensuite → rsuite | -78.6% | -78.7% to -78.3% | 18/18 |
+| blood → bsuite | -12.2% | -13.3% to -8.7% | 16/18 |
+| assembly → asuite | -55.0% | -55.5% to -53.9% | 18/18 |
+| rattle → rattlesuite | -0.3% | -2.0% to +0.3% | 12/18 |
