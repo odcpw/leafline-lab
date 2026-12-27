@@ -94,6 +94,7 @@ pub struct Book {
     prefix: Vec<usize>,
     archive: Option<RefCell<Archive>>,
     image_digest: String,
+    fingerprint: OnceCell<String>,
     chapter_ids: Vec<usize>,
     reading_order: Vec<usize>,
 }
@@ -179,6 +180,12 @@ impl Book {
     /// Chapter contents stay stable when a file or its containing folder moves.
     /// Never use a filename or title alone to attach private annotations.
     pub fn fingerprint(&self) -> String {
+        self.fingerprint
+            .get_or_init(|| self.compute_fingerprint())
+            .clone()
+    }
+
+    fn compute_fingerprint(&self) -> String {
         let mut digest = blake3::Hasher::new();
         // The previous reader skipped image-only spine entries. Keep its text
         // fingerprint so an upgrade reconnects existing marks and annotations.
@@ -197,17 +204,21 @@ impl Book {
     }
 
     pub fn open(key: &str) -> Result<Self> {
-        Self::read(key, true)
+        Self::read(key, true, false)
     }
 
     /// Search skips image decoding, keeping memory tied to a single book's text.
     pub fn searchable(key: &str) -> Result<Self> {
-        Self::read(key, false)
+        Self::read(key, false, false)
     }
 
-    fn read(key: &str, with_cover: bool) -> Result<Self> {
+    pub fn interactive(key: &str) -> Result<Self> {
+        Self::read(key, true, true)
+    }
+
+    fn read(key: &str, with_cover: bool, interactive: bool) -> Result<Self> {
         if key == SAMPLE {
-            return Self::epub(Cursor::new(SAMPLE_EPUB), with_cover);
+            return Self::epub(Cursor::new(SAMPLE_EPUB), with_cover, interactive);
         }
         let path = Path::new(key);
         ensure!(
@@ -224,7 +235,7 @@ impl Book {
             .as_str()
         {
             "epub" => {
-                let mut book = Self::epub(file, with_cover)?;
+                let mut book = Self::epub(file, with_cover, interactive)?;
                 let lines = book
                     .chapters
                     .iter()
@@ -243,16 +254,24 @@ impl Book {
                     title: "Text".into(),
                     ..Default::default()
                 };
-                let raw = raw
-                    .trim_start_matches('\u{feff}')
-                    .replace("\r\n", "\n")
-                    .replace('\r', "\n");
+                let raw = raw.trim_start_matches('\u{feff}');
+                let normalized;
+                let raw = if raw.contains('\r') {
+                    normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+                    &normalized
+                } else {
+                    raw
+                };
                 let mut para = Vec::new();
                 for s in raw.lines().chain(std::iter::once("")) {
                     if s.trim().is_empty() {
                         if !para.is_empty() {
                             chapter.blocks.push(Block {
-                                text: clean(&para.join(" ")),
+                                text: if para.len() == 1 {
+                                    clean(para[0])
+                                } else {
+                                    clean(&para.join(" "))
+                                },
                                 ..Default::default()
                             });
                             para.clear();
@@ -310,6 +329,7 @@ impl Book {
             cover: None,
             archive: None,
             image_digest: String::new(),
+            fingerprint: OnceCell::new(),
             #[cfg(feature = "frankensuite")]
             search_index: OnceCell::new(),
             chapter_ids,
@@ -349,7 +369,11 @@ impl Book {
         ((done * 100) / self.prefix.last().copied().unwrap_or(1).max(1)).min(100) as u8
     }
 
-    fn epub(reader: impl Read + Seek + Send + 'static, with_cover: bool) -> Result<Self> {
+    fn epub(
+        reader: impl Read + Seek + Send + 'static,
+        with_cover: bool,
+        interactive: bool,
+    ) -> Result<Self> {
         let mut archive = ZipArchive::new(Box::new(reader) as Box<dyn ArchiveReader>)
             .context("Invalid EPUB archive")?;
         let mut budget = BOOK_LIMIT;
@@ -593,11 +617,18 @@ impl Book {
         book.cover = cover_path
             .and_then(|path| resource(&mut archive, &path, ENTRY_LIMIT + 1))
             .and_then(|bytes| {
-                #[cfg(any(feature = "franken-codec", not(feature = "original")))]
-                if crate::store::thumbnail(&book.fingerprint()).is_some_and(|path| path.is_file()) {
-                    return crate::cover::Cover::deferred(bytes);
+                use crate::cover::Cover;
+                if let Some(path) = crate::store::thumbnail(&book.fingerprint()) {
+                    if path.is_file() {
+                        return Cover::deferred(bytes);
+                    }
+                    if interactive && !Cover::inline_supported() {
+                        let mut cover = Cover::deferred(bytes)?;
+                        cover.prepare_thumbnail(path);
+                        return Some(cover);
+                    }
                 }
-                crate::cover::Cover::decode(&bytes)
+                Cover::decode(&bytes)
             });
         book.archive = Some(RefCell::new(archive));
         Ok(book)
@@ -605,10 +636,16 @@ impl Book {
 }
 
 fn clean(s: &str) -> String {
-    s.split_whitespace()
-        .map(|w| w.chars().filter(|c| !c.is_control()).collect::<String>())
-        .collect::<Vec<_>>()
-        .join(" ")
+    // Keep the prior order: split first, then strip controls within each
+    // token. A token consisting only of controls still separates two spaces.
+    let mut out = String::with_capacity(s.len());
+    for (i, word) in s.split_whitespace().enumerate() {
+        if i != 0 {
+            out.push(' ');
+        }
+        out.extend(word.chars().filter(|c| !c.is_control()));
+    }
+    out
 }
 fn xml(s: &str) -> Result<Document<'_>> {
     Ok(Document::parse_with_options(
@@ -996,7 +1033,7 @@ mod tests {
         }
         zip.finish()?;
         bytes.set_position(0);
-        let book = Book::epub(bytes, true)?;
+        let book = Book::epub(bytes, true, false)?;
         assert_eq!(book.chapters.len(), 2);
         let b = &book.chapters[0].blocks[0];
         assert_eq!(b.text, "Read this.");
@@ -1048,7 +1085,7 @@ mod tests {
             zip.write_all(content.as_bytes())?;
         }
         zip.finish()?;
-        let book = Book::epub(bytes, true)?;
+        let book = Book::epub(bytes, true, false)?;
         assert!(book.illustration(0, 0).is_some());
         let ch = &book.chapters[1];
         assert_eq!(ch.blocks[0].text, "Before map after.");

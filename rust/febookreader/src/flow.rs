@@ -137,12 +137,28 @@ impl Flow {
             pages: vec![],
             image_rows,
         };
-        let mut start = 0;
-        while start < flow.rows.len() {
-            flow.pages.push(start);
-            start = flow.next_page(start);
-        }
+        flow.paginate();
         flow
+    }
+
+    fn paginate(&mut self) {
+        self.pages.clear();
+        let mut start = 0;
+        while start < self.rows.len() {
+            self.pages.push(start);
+            start = self.next_page(start);
+        }
+    }
+
+    /// Page height never changes text wrapping. Image heights, in contrast,
+    /// also depend on the viewport and must be measured again.
+    pub fn resize_text(&mut self, height: usize) -> bool {
+        if !self.image_rows.is_empty() {
+            return false;
+        }
+        self.height = height.max(1);
+        self.paginate();
+        true
     }
 
     pub fn line(&self, pos: Position) -> usize {
@@ -206,39 +222,98 @@ pub fn wrap(s: &str, width: usize, emit: impl FnMut(Range<usize>)) {
 }
 fn wrap_first(s: &str, width: usize, inset: usize, mut emit: impl FnMut(Range<usize>)) {
     let width = width.max(2);
+    // Every printable ASCII byte is exactly one grapheme and one cell. Look
+    // back from the overflow cell for the same last break as the Unicode loop.
+    if s.is_ascii() && !s.as_bytes().iter().any(u8::is_ascii_control) {
+        let bytes = s.as_bytes();
+        let mut start = 0;
+        while start < bytes.len() {
+            let cells = if start == 0 {
+                width.saturating_sub(inset).max(1)
+            } else {
+                width
+            };
+            let edge = start.saturating_add(cells);
+            let end = if edge >= bytes.len() {
+                bytes.len()
+            } else {
+                bytes[start + 1..=edge]
+                    .iter()
+                    .rposition(|b| *b == b' ')
+                    .map_or(edge, |i| start + 1 + i)
+            };
+            emit(start..end);
+            start = end;
+            while bytes.get(start) == Some(&b' ') {
+                start += 1
+            }
+        }
+        return;
+    }
+    // Every code point in this subset is an independent grapheme. Exclude
+    // combining marks, controls and joiners for the *entire* paragraph. Keep
+    // the selected renderer’s actual cell width for all non-ASCII characters.
+    let latin = s
+        .chars()
+        .all(|c| matches!(c, ' '..='~' | 'À'..='ɏ' | '‐'..='‧'));
     let mut start = 0;
     while start < s.len() {
-        let mut used = if start == 0 { inset } else { 0 };
-        let mut last_space = None;
-        let mut end = s.len();
-        #[cfg(not(feature = "frankensuite"))]
-        let pieces = s[start..].grapheme_indices(true);
-        #[cfg(feature = "frankensuite")]
-        let pieces = ftui::text::graphemes(&s[start..]).scan(0usize, |byte, g| {
-            let at = *byte;
-            *byte += g.len();
-            Some((at, g))
-        });
-        for (i, g) in pieces {
-            if g == " " && i > 0 {
-                last_space = Some(start + i);
-            }
-            #[cfg(feature = "frankensuite")]
-            let cells = ftui::text::grapheme_width(g);
+        let used = if start == 0 { inset } else { 0 };
+        let rest = &s[start..];
+        let end = if latin {
+            let pieces = rest
+                .char_indices()
+                .map(|(i, c)| (i, &rest[i..i + c.len_utf8()]));
+            line_end(rest.len(), width, used, pieces)
+        } else {
             #[cfg(not(feature = "frankensuite"))]
-            let cells = UnicodeWidthStr::width(g);
-            if used + cells > width && i > 0 {
-                end = last_space.unwrap_or(start + i);
-                break;
-            }
-            used += cells;
-        }
+            let pieces = rest.grapheme_indices(true);
+            #[cfg(feature = "frankensuite")]
+            let pieces = f_suite_ui::terminal::text::graphemes(rest).scan(0usize, |byte, g| {
+                let at = *byte;
+                *byte += g.len();
+                Some((at, g))
+            });
+            line_end(rest.len(), width, used, pieces)
+        } + start;
         emit(start..end);
         start = end;
         while s.as_bytes().get(start) == Some(&b' ') {
             start += 1;
         }
     }
+}
+
+#[inline]
+fn line_end<'a>(
+    len: usize,
+    width: usize,
+    mut used: usize,
+    pieces: impl Iterator<Item = (usize, &'a str)>,
+) -> usize {
+    let mut last_space = None;
+    for (i, g) in pieces {
+        if g == " " && i > 0 {
+            last_space = Some(i);
+        }
+        let cells = if g.len() == 1 && !g.as_bytes()[0].is_ascii_control() {
+            1
+        } else {
+            #[cfg(feature = "frankensuite")]
+            {
+                f_suite_ui::terminal::text::grapheme_width(g)
+            }
+            #[cfg(not(feature = "frankensuite"))]
+            {
+                UnicodeWidthStr::width(g)
+            }
+        };
+        if used + cells > width && i > 0 {
+            return last_space.unwrap_or(i);
+        }
+        used += cells;
+    }
+    len
 }
 
 #[cfg(test)]

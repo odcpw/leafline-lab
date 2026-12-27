@@ -1,5 +1,5 @@
 use f_suite_ui::mix;
-use ftui::{PackedRgba as C, Style};
+use f_suite_ui::terminal::{PackedRgba as C, Style};
 use std::path::{Path, PathBuf};
 pub const NAMES: [&str; 3] = ["Omarchy", "Parchment", "Midnight"];
 

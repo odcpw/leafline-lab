@@ -4,11 +4,11 @@
 use crate::book::{Book, Chapter};
 use frankensearch_index::InMemoryVectorIndex;
 
-// Keep the raw f32 vectors below 10 MiB even for books with short paragraphs.
+// Keep the raw f32 vectors below 1.2 MiB even for books with short paragraphs.
 // Adjacent blocks can share a row, but the final match never crosses blocks.
-const MAX_ROWS: usize = 2048;
+const MAX_ROWS: usize = 768;
 const CHARS: usize = 128;
-const PAIRS: usize = 32 * 32;
+const PAIRS: usize = 16 * 16;
 const DIM: usize = CHARS + PAIRS + 1;
 
 fn mark(text: &str, vector: &mut [f32], value: f32) {
@@ -23,18 +23,18 @@ fn mark(text: &str, vector: &mut [f32], value: f32) {
             _ => 127,
         };
         vector[usize::from(key)] = value;
+        // Pair classes only rule groups out. Folding two letters into the
+        // same class can add work to the verifier but cannot drop a match.
         let class = match key {
-            b'a'..=b'z' => key - b'a',
-            b'0'..=b'9' => 26,
-            b' ' => 27,
-            b'\t' | b'\n' | b'\r' => 28,
-            b'\'' | b'-' => 29,
-            127 => 30,
-            _ => 31,
+            b'a'..=b'm' => key - b'a',
+            b'n'..=b'z' => key - b'n',
+            b'0'..=b'9' => 13,
+            b' ' | b'\t' | b'\n' | b'\r' => 14,
+            _ => 15,
         };
         let current = usize::from(class);
         if let Some(last) = previous {
-            vector[CHARS + last * 32 + current] = value;
+            vector[CHARS + last * 16 + current] = value;
         }
         previous = Some(current);
     }

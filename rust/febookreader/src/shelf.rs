@@ -6,7 +6,7 @@ use crate::book::{Book, Position, SAMPLE};
 use crate::panel::{Entry, Kind, Target, excerpt};
 use crate::store::{METADATA_VERSION, Metadata, ShelfItem, file_stamp};
 use anyhow::Result;
-use ftui::{Cmd, Modifiers};
+use f_suite_ui::terminal::{Cmd, Modifiers};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -306,7 +306,7 @@ fn search(text: &str, rows: &[ShelfItem], cancel: Arc<AtomicU64>, generation: u6
     items
 }
 
-use ftui::runtime::subscription::{StopSignal, Subscription};
+use f_suite_ui::terminal::runtime::subscription::{StopSignal, Subscription};
 use notify::{RecursiveMode, Watcher};
 use std::sync::mpsc::{self, Sender};
 

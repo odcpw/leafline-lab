@@ -8,8 +8,8 @@ use crate::store::{Annotation, Metadata, ShelfItem};
 use crate::theme::{self, Theme};
 use crate::ui::{Geometry, Hit};
 use anyhow::{Context, Result};
-use ftui::runtime::subscription::{StopSignal, Subscription};
-use ftui::{
+use f_suite_ui::terminal::runtime::subscription::{StopSignal, Subscription};
+use f_suite_ui::terminal::{
     Cmd, Event, Frame, KeyCode as K, KeyEvent, KeyEventKind, Model, MouseButton, MouseEventKind,
 };
 use notify::Watcher;
@@ -71,7 +71,7 @@ pub struct Reader {
     pub loading: bool,
     pub flow: RefCell<Flow>,
     pub geometry: Cell<Geometry>,
-    pub hits: RefCell<Vec<(ftui::layout::Rect, Hit)>>,
+    pub hits: RefCell<Vec<(f_suite_ui::terminal::layout::Rect, Hit)>>,
     pub highlight: Option<(Position, usize)>,
     history: Vec<Position>,
     searches: Vec<(Position, usize)>,
@@ -158,24 +158,18 @@ impl Reader {
     }
     pub fn ensure_flow(&self, width: usize) {
         let height = self.geometry.get().body.height.max(1) as usize;
-        let flow = self.flow.borrow();
+        let mut flow = self.flow.borrow_mut();
+        if flow.chapter == self.pos.chapter
+            && flow.width == width
+            && flow.spacing == self.spacing
+            && (flow.height == height || flow.resize_text(height))
+        {
+            return;
+        }
         if flow.chapter != self.pos.chapter {
             self.illustrations.borrow_mut().clear();
         }
-        if flow.chapter != self.pos.chapter
-            || flow.width != width
-            || flow.height != height
-            || flow.spacing != self.spacing
-        {
-            drop(flow);
-            self.flow.replace(Flow::new(
-                &self.book,
-                self.pos.chapter,
-                width,
-                height,
-                self.spacing,
-            ));
-        }
+        *flow = Flow::new(&self.book, self.pos.chapter, width, height, self.spacing);
     }
 
     pub fn active_toc(&self) -> usize {
@@ -359,7 +353,9 @@ impl Reader {
         self.loading = true;
         self.note = "Opening book…".into();
         Cmd::task(move || {
-            let result = Book::open(&key).map(Box::new).map_err(|e| format!("{e:#}"));
+            let result = Book::interactive(&key)
+                .map(Box::new)
+                .map_err(|e| format!("{e:#}"));
             Msg::Loaded(key, result)
         })
     }
@@ -632,7 +628,7 @@ impl Reader {
                 K::Char('s') => self.panel(Kind::LibrarySearch)?,
                 K::Char(' ') if p.kind == Kind::Shelf => {
                     let selected = p.selected;
-                    self.shelf_click(selected, ftui::Modifiers::CTRL, false);
+                    self.shelf_click(selected, f_suite_ui::terminal::Modifiers::CTRL, false);
                 }
                 K::Char('v') if p.kind == Kind::Shelf => return self.act(Action::Grid),
                 K::Char('r') if p.kind == Kind::Shelf => return self.scan(),

@@ -1,13 +1,16 @@
 use anyhow::{Context, Result};
-use ftui::layout::Rect;
-use ftui::render::cell::{Cell, CellContent};
-use ftui::{Frame, PackedRgba};
+use f_suite_ui::terminal::layout::Rect;
+use f_suite_ui::terminal::render::cell::{Cell, CellContent};
+use f_suite_ui::terminal::{Frame, PackedRgba};
 use image::{DynamicImage, ImageFormat};
 use resvg::{tiny_skia, usvg};
 use std::cell::{Cell as Slot, OnceCell};
 use std::io::{Cursor, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::thread::JoinHandle;
 
 /// Read just enough of a raster or SVG to reserve space before decoding it.
 pub fn dimensions(data: &[u8]) -> Option<(u32, u32)> {
@@ -44,15 +47,16 @@ pub fn dimensions(data: &[u8]) -> Option<(u32, u32)> {
 
 enum Artwork {
     Ready(DynamicImage),
-    #[cfg(any(feature = "franken-codec", not(feature = "original")))]
     Deferred {
         bytes: Box<[u8]>,
-        pixels: OnceCell<Option<DynamicImage>>,
+        svg: Option<Box<usvg::Tree>>,
+        pixels: OnceLock<Option<DynamicImage>>,
     },
 }
 
 pub struct Cover {
-    artwork: Artwork,
+    artwork: Arc<Artwork>,
+    pending: Option<(PathBuf, JoinHandle<()>)>,
     digest: blake3::Hash,
     views: [Placement; 2],
 }
@@ -60,6 +64,14 @@ struct Placement {
     id: u32,
     grid: Slot<Option<(u16, u16)>>,
     png: OnceCell<Vec<u8>>,
+}
+impl Drop for Cover {
+    fn drop(&mut self) {
+        // Even a quick exit must finish the same atomic write as --inspect.
+        if let Some((_, job)) = self.pending.take() {
+            let _ = job.join();
+        }
+    }
 }
 impl Placement {
     fn new() -> Self {
@@ -85,7 +97,7 @@ impl Drop for Placement {
 }
 
 fn write_png(image: &DynamicImage, mut out: impl Write + std::io::Seek) -> Result<()> {
-    #[cfg(feature = "franken-codec")]
+    #[cfg(feature = "frankensuite")]
     if let Some(bytes) = crate::franken_codec::png(image) {
         out.write_all(&bytes)?;
         return Ok(());
@@ -117,7 +129,7 @@ impl Cover {
         usvg::Tree::from_data(bytes, &options).ok()
     }
 
-    fn decode_image(bytes: &[u8]) -> Option<DynamicImage> {
+    fn decode_image(bytes: &[u8], svg: Option<&usvg::Tree>) -> Option<DynamicImage> {
         let image = if image::guess_format(bytes).is_ok() {
             let mut reader = image::ImageReader::new(Cursor::new(bytes))
                 .with_guessed_format()
@@ -127,17 +139,23 @@ impl Cover {
             limits.max_image_height = Some(8192);
             limits.max_alloc = Some(64 * 1024 * 1024);
             reader.limits(limits);
-            #[cfg(feature = "franken-codec")]
+            #[cfg(feature = "frankensuite")]
             {
                 crate::franken_codec::raster(bytes, reader.format()?)
                     .or_else(|| reader.decode().ok())?
             }
-            #[cfg(not(feature = "franken-codec"))]
+            #[cfg(not(feature = "frankensuite"))]
             {
                 reader.decode().ok()?
             }
         } else {
-            let tree = Self::parse_svg(bytes)?;
+            let parsed;
+            let tree = if let Some(tree) = svg {
+                tree
+            } else {
+                parsed = Self::parse_svg(bytes)?;
+                &parsed
+            };
             let render = || {
                 let size = tree.size();
                 let scale = (2400.0 / size.width().max(size.height())).min(1.0);
@@ -147,18 +165,32 @@ impl Cover {
                 )?;
                 pix.fill(tiny_skia::Color::WHITE);
                 resvg::render(
-                    &tree,
+                    tree,
                     tiny_skia::Transform::from_scale(scale, scale),
                     &mut pix.as_mut(),
                 );
                 Some(pix)
             };
-            #[cfg(feature = "franken-codec")]
-            let pix = crate::franken_codec::jpeg_canvas(&tree).or_else(render)?;
-            #[cfg(all(feature = "original", not(feature = "franken-codec")))]
-            let pix = render()?;
-            #[cfg(not(feature = "original"))]
-            let pix = rsuite::jpeg_canvas(&tree).or_else(render)?;
+            #[cfg(feature = "frankensuite")]
+            let pix = crate::franken_codec::jpeg_canvas(tree).or_else(render)?;
+            #[cfg(feature = "original")]
+            let pix = crate::canvas::render(tree, |bytes, width, height| {
+                let mut reader =
+                    image::ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg);
+                let mut limits = image::Limits::default();
+                limits.max_image_width = Some(width);
+                limits.max_image_height = Some(height);
+                limits.max_alloc = Some(64 * 1024 * 1024);
+                reader.limits(limits);
+                let image = reader.decode().ok()?;
+                if image.width() != width || image.height() != height {
+                    return None;
+                }
+                Some(image.into_rgba8().into_raw())
+            })
+            .or_else(render)?;
+            #[cfg(feature = "rsuite")]
+            let pix = crate::canvas::render(tree, rsuite::jpeg_pixels).or_else(render)?;
             DynamicImage::ImageRgba8(image::RgbaImage::from_raw(
                 pix.width(),
                 pix.height(),
@@ -170,7 +202,8 @@ impl Cover {
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         Some(Self {
-            artwork: Artwork::Ready(Self::decode_image(bytes)?),
+            artwork: Arc::new(Artwork::Ready(Self::decode_image(bytes, None)?)),
+            pending: None,
             digest: blake3::hash(bytes),
             views: [Placement::new(), Placement::new()],
         })
@@ -179,45 +212,73 @@ impl Cover {
     // Only book covers can skip a decode. Illustration and shelf thumbnail
     // callers already need pixels. Cache hits must still validate the current
     // resource, since book fingerprints identify the text, not the artwork.
-    #[cfg(any(feature = "franken-codec", not(feature = "original")))]
     pub fn deferred(bytes: Vec<u8>) -> Option<Self> {
-        if let Ok(format) = image::guess_format(&bytes) {
+        let svg = if let Ok(format) = image::guess_format(&bytes) {
             let (w, h) = image::ImageReader::with_format(Cursor::new(&bytes), format)
                 .into_dimensions()
                 .ok()?;
             if !(1..=8192).contains(&w) || !(1..=8192).contains(&h) {
                 return None;
             }
+            None
         } else {
-            Self::parse_svg(&bytes)?;
-        }
+            Some(Box::new(Self::parse_svg(&bytes)?))
+        };
         Some(Self {
             digest: blake3::hash(&bytes),
-            artwork: Artwork::Deferred {
-                bytes: bytes.into_boxed_slice(),
-                pixels: OnceCell::new(),
-            },
+            pending: None,
+            artwork: Arc::new(Artwork::Deferred {
+                // A validated SVG tree already owns all embedded resources.
+                bytes: if svg.is_some() {
+                    Box::default()
+                } else {
+                    bytes.into_boxed_slice()
+                },
+                svg,
+                pixels: OnceLock::new(),
+            }),
             views: [Placement::new(), Placement::new()],
         })
     }
 
     fn image(&self) -> Option<&DynamicImage> {
-        match &self.artwork {
+        Self::pixels(&self.artwork)
+    }
+
+    fn pixels(art: &Artwork) -> Option<&DynamicImage> {
+        match art {
             Artwork::Ready(image) => Some(image),
-            #[cfg(any(feature = "franken-codec", not(feature = "original")))]
-            Artwork::Deferred { bytes, pixels } => {
-                pixels.get_or_init(|| Self::decode_image(bytes)).as_ref()
-            }
+            Artwork::Deferred { bytes, svg, pixels } => pixels
+                .get_or_init(|| Self::decode_image(bytes, svg.as_deref()))
+                .as_ref(),
         }
     }
-    pub fn cache_thumbnail(&self, path: &std::path::Path) -> Result<()> {
+
+    // Text-only interactive startup can lay out the first page while preparing
+    // the shelf image. Other callers use the synchronous path below.
+    pub fn prepare_thumbnail(&mut self, path: PathBuf) {
+        let destination = path.clone();
+        let art = Arc::clone(&self.artwork);
+        if let Ok(handle) = std::thread::Builder::new().spawn(move || {
+            let _ = Self::write_thumbnail(&art, &destination);
+        }) {
+            self.pending = Some((path, handle));
+        }
+    }
+    pub fn cache_thumbnail(&self, path: &Path) -> Result<()> {
+        if self.pending.as_ref().is_some_and(|(p, _)| p == path) {
+            return Ok(());
+        }
+        Self::write_thumbnail(&self.artwork, path)
+    }
+    fn write_thumbnail(art: &Artwork, path: &Path) -> Result<()> {
         if path.is_file() {
             return Ok(());
         }
         let parent = path.parent().context("Missing cache directory")?;
         std::fs::create_dir_all(parent)?;
         let mut out = tempfile::NamedTempFile::new_in(parent)?;
-        let image = self.image().context("Cannot decode cover artwork")?;
+        let image = Self::pixels(art).context("Cannot decode cover artwork")?;
         write_png(&image.thumbnail(170, 260), out.as_file_mut())?;
         out.persist(path)?;
         Ok(())
@@ -230,7 +291,7 @@ impl Cover {
             && (matches!(term.as_str(), "xterm-ghostty" | "xterm-kitty")
                 || std::env::var("TERM_PROGRAM").is_ok_and(|s| s == "ghostty" || s == "kitty"))
     }
-    /// Upload each size once. FrankenTUI owns placement through ordinary diffed
+    /// Upload each size once. The terminal backend places ordinary diffed
     /// cells, so a dialog, resize or focus-mode switch can cover or erase the art.
     pub fn draw(&self, f: &mut Frame, bounds: Rect, large: bool, bg: PackedRgba) -> bool {
         if !Self::inline_supported() || bounds.width == 0 || bounds.height == 0 {
@@ -255,9 +316,15 @@ impl Cover {
                 if view.grid.get().is_none() {
                     let png = view.png.get_or_init(|| {
                         let (w, h) = if large { (1800, 1800) } else { (256, 384) };
-                        let preview = image.thumbnail(w.min(image.width()), h.min(image.height()));
+                        let resized;
+                        let preview = if image.width() <= w && image.height() <= h {
+                            image
+                        } else {
+                            resized = image.thumbnail(w.min(image.width()), h.min(image.height()));
+                            &resized
+                        };
                         let mut dst = Cursor::new(Vec::new());
-                        if write_png(&preview, &mut dst).is_err() {
+                        if write_png(preview, &mut dst).is_err() {
                             return vec![];
                         }
                         dst.into_inner()
@@ -369,7 +436,7 @@ const MARKS: &[char] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "franken-codec")]
+    #[cfg(feature = "frankensuite")]
     #[test]
     fn oriented_jpeg_preserves_the_original_reader_dimensions() {
         let mut output = Cursor::new(Vec::new());
@@ -397,7 +464,6 @@ mod tests {
         assert_eq!(image.get_pixel(70, 80).0, [32, 64, 32]);
         assert!(Cover::decode(b"broken image").is_none());
 
-        #[cfg(any(feature = "franken-codec", not(feature = "original")))]
         {
             let dir = tempfile::tempdir().unwrap();
             let thumbnail = dir.path().join("shelf.png");
@@ -407,7 +473,7 @@ mod tests {
             assert_eq!(cached.digest, cover.digest);
             cached.cache_thumbnail(&thumbnail).unwrap();
             assert!(
-                matches!(&cached.artwork,Artwork::Deferred { pixels, .. } if pixels.get().is_none())
+                matches!(&*cached.artwork,Artwork::Deferred { pixels, .. } if pixels.get().is_none())
             );
             cached
                 .cache_thumbnail(&dir.path().join("regenerated.png"))

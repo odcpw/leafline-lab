@@ -1,4 +1,6 @@
 #![cfg(feature = "cover")]
+#[path = "../../febookreader/src/canvas.rs"]
+mod canvas;
 use resvg::{
     tiny_skia::{Color, Pixmap, Transform},
     usvg::{Options, Tree},
@@ -19,7 +21,8 @@ fn cover_retains_all_overlay_pixels() {
     let mut options = Options::default();
     options.image_href_resolver.resolve_string = Box::new(|_, _| None);
     let tree = Tree::from_data(&svg, &options).unwrap();
-    let canvas = rsuite::jpeg_canvas(&tree).expect("expected a full-page JPEG background");
+    let canvas =
+        canvas::render(&tree, rsuite::jpeg_pixels).expect("expected a full-page JPEG background");
     let mut reference = Pixmap::new(canvas.width(), canvas.height()).unwrap();
     reference.fill(Color::WHITE);
     resvg::render(&tree, Transform::identity(), &mut reference.as_mut());

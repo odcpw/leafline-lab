@@ -1,10 +1,15 @@
 //! Keyboard and pointer driven actions for the Omarchy f-apps.
 //! Actions are typed and owned so the row under a menu can safely move.
-use ftui::{
+#[cfg(feature = "franken")]
+pub use ftui as terminal;
+#[cfg(not(feature = "franken"))]
+pub mod terminal;
+
+use std::cell::Cell;
+use terminal::{
     layout::Rect, widgets::paragraph::Paragraph, Event, Frame, KeyCode as K, KeyEvent,
     KeyEventKind, Modifiers, MouseButton, MouseEventKind as Mouse, Style, Widget,
 };
-use std::cell::Cell;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -475,7 +480,7 @@ pub fn theme_path(state: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
         .unwrap_or_else(|| home.unwrap_or_default().join(".local/state"))
         .join("omarchy/current/theme/colors.toml")
 }
-pub fn theme_color(value: &str) -> Option<ftui::PackedRgba> {
+pub fn theme_color(value: &str) -> Option<terminal::PackedRgba> {
     let hex = value.trim().trim_start_matches('#');
     if !hex.is_ascii() {
         return None;
@@ -485,16 +490,16 @@ pub fn theme_color(value: &str) -> Option<ftui::PackedRgba> {
         return None;
     }
     let n = u32::from_str_radix(head, 16).ok()?;
-    Some(ftui::PackedRgba::rgb(
+    Some(terminal::PackedRgba::rgb(
         (n >> 16) as u8,
         (n >> 8) as u8,
         n as u8,
     ))
 }
-pub fn mix(a: ftui::PackedRgba, b: ftui::PackedRgba, percent: u16) -> ftui::PackedRgba {
+pub fn mix(a: terminal::PackedRgba, b: terminal::PackedRgba, percent: u16) -> terminal::PackedRgba {
     let p = percent.min(100);
     let blend = |a: u8, b: u8| ((u16::from(a) * (100 - p) + u16::from(b) * p) / 100) as u8;
-    ftui::PackedRgba::rgb(
+    terminal::PackedRgba::rgb(
         blend(a.r(), b.r()),
         blend(a.g(), b.g()),
         blend(a.b(), b.b()),
@@ -504,9 +509,10 @@ pub fn mix(a: ftui::PackedRgba, b: ftui::PackedRgba, percent: u16) -> ftui::Pack
 /// Keep the caller in charge of the message lifetime and retry/undo action.
 pub fn notice(message: &str, error: bool, style: Style) -> Paragraph<'static> {
     let mark = if error { "!" } else { "✓" };
-    Paragraph::new(format!("{mark} {message}"))
-        .style(style)
-        .wrap(ftui::text::wrap::WrapMode::None)
+    let paragraph = Paragraph::new(format!("{mark} {message}")).style(style);
+    #[cfg(feature = "franken")]
+    let paragraph = paragraph.wrap(terminal::text::wrap::WrapMode::None);
+    paragraph
 }
 impl<A: Clone> Menu<A> {
     /// Always focus Cancel first. Confirmation is dispatched to the original

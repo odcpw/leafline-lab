@@ -1,16 +1,22 @@
-#[cfg(not(any(feature = "rsuite", feature = "original")))]
-compile_error!("Enable rsuite (the default) or original");
-#[cfg(feature = "original")]
+#[cfg(not(any(feature = "rsuite", feature = "original", feature = "frankensuite")))]
+compile_error!("Enable exactly one of rsuite, original or frankensuite");
+#[cfg(any(
+    all(feature = "general", feature = "rsuite"),
+    all(feature = "original", feature = "frankensuite")
+))]
+compile_error!("Build each reader separately with --no-default-features");
+#[cfg(feature = "general")]
 mod backend;
-#[cfg(all(feature = "rsuite", not(feature = "original")))]
+#[cfg(feature = "rsuite")]
 use rsuite as backend;
 
 mod actions;
 mod app;
 mod book;
+mod canvas;
 mod cover;
 mod flow;
-#[cfg(feature = "franken-codec")]
+#[cfg(feature = "frankensuite")]
 mod franken_codec;
 #[cfg(feature = "frankensuite")]
 mod frankensearch;
@@ -83,12 +89,12 @@ fn main() -> Result<()> {
             .unwrap_or_else(|| SAMPLE.into()),
     };
     let mut warning = String::new();
-    let book = match Book::open(&key) {
+    let book = match Book::interactive(&key) {
         Ok(book) => book,
         Err(e) if !explicit && key != SAMPLE => {
             warning = format!("Could not resume book · {e:#}");
             key = SAMPLE.into();
-            Book::open(SAMPLE)?
+            Book::interactive(SAMPLE)?
         }
         Err(e) => return Err(e),
     };
@@ -97,6 +103,8 @@ fn main() -> Result<()> {
         app.show_library()?;
     }
     app.note = warning;
-    ftui::App::fullscreen(app).with_mouse().run()?;
+    f_suite_ui::terminal::App::fullscreen(app)
+        .with_mouse()
+        .run()?;
     Ok(())
 }

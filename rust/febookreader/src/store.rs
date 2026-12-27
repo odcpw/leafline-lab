@@ -1,7 +1,11 @@
 use crate::book::{Book, Position};
 use anyhow::{Context, Result, ensure};
-#[cfg(not(feature = "shelf"))]
+#[cfg(feature = "original")]
+mod sqlite;
+#[cfg(feature = "frankensuite")]
 use fsqlite::{AsyncConnection, Row, SqliteValue as V};
+#[cfg(feature = "original")]
+use sqlite::{Connection as AsyncConnection, Row, Value as V};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

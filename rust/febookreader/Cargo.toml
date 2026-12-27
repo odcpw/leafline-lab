@@ -5,30 +5,24 @@ edition = "2024"
 description = "Leafline, a keyboard-first ebook reader for Omarchy"
 
 [features]
-default = ["rsuite", "fsqlite"]
+default = ["rsuite"]
+original = ["general", "dep:rusqlite", "f-suite-ui/crossterm"]
+rsuite = ["dep:rsuite", "shelf", "f-suite-ui/rsuite"]
+frankensuite = ["general", "dep:fsqlite", "f-suite-ui/franken", "dep:fmn-codec", "dep:frankensearch-index"]
+general = ["dep:zip", "dep:percent-encoding", "dep:regex", "dep:base64"]
 shelf = ["dep:rsuite-shelf"]
-fsqlite = ["dep:fsqlite", "dep:asupersync", "dep:rustix", "dep:zerocopy"]
-franken-codec = ["frankensuite", "dep:fmn-codec"]
-frankensuite = ["original", "dep:frankensearch-index"]
-rsuite = ["dep:rsuite"]
-original = ["fsqlite", "dep:zip", "dep:percent-encoding", "dep:regex", "dep:base64"]
 
 [dependencies]
+rusqlite = { version = "=0.44.0", optional = true, default-features = false, features = ["cache"] }
 fmn-codec = { git = "https://github.com/Dicklesworthstone/franken_manim", rev = "f2e7747ebc2a614697e3713390ece714f5632c2c", optional = true }
-# FrankenSearch enables these features on existing shared dependencies. Keep
-# identical builds of those dependencies across all three FrankenSQLite links.
-asupersync = { version = "=0.5.0", default-features = false, features = ["proc-macros"], optional = true }
-rustix = { version = "=1.1.5", default-features = false, features = ["thread"], optional = true }
-zerocopy = { version = "=0.8.66", default-features = false, features = ["derive"], optional = true }
 rsuite-shelf = { path = "../rsuite/shelf", optional = true }
 frankensearch-index = { version = "=0.4.0", default-features = false, optional = true }
 rsuite = { path = "../rsuite", optional = true, features = ["cover"] }
 serde_json = "1"
-f-suite-ui = { path = "../f-suite-ui" }
+f-suite-ui = { path = "../f-suite-ui", default-features = false }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 dirs = "6"
-ftui = { version = "=0.7.0", features = ["crossterm"] }
 fsqlite = { optional = true, version = "=0.4.10", default-features = false, features = ["async-api"] }
 roxmltree = "0.21"
 scraper = "0.24"

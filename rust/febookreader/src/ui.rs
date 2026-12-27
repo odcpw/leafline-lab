@@ -1,11 +1,11 @@
 use crate::app::Reader;
 use crate::panel::Target;
 use crate::panel::{Kind, Panel};
-use ftui::layout::Rect;
-use ftui::render::cell::Cell;
-use ftui::text::{Line, Span, Text};
-use ftui::widgets::paragraph::Paragraph;
-use ftui::{Frame, KeyCode as K, PackedRgba as C, Style, Widget};
+use f_suite_ui::terminal::layout::Rect;
+use f_suite_ui::terminal::render::cell::Cell;
+use f_suite_ui::terminal::text::{Line, Span, Text};
+use f_suite_ui::terminal::widgets::paragraph::Paragraph;
+use f_suite_ui::terminal::{Frame, KeyCode as K, PackedRgba as C, Style, Widget};
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Default, Clone, Copy)]

@@ -5,6 +5,7 @@
 mod archive;
 mod codec;
 mod text;
+pub mod terminal;
 
 pub use archive::{Archive, Member};
 pub use codec::{decode_bytes, decode_image, decode_uri, encode_png, encode_word};
@@ -15,8 +16,6 @@ pub fn literal(query: &str) -> Option<Literal> {
 }
 
 #[cfg(feature = "cover")]
-mod canvas;
-#[cfg(feature = "cover")]
 mod cover;
 #[cfg(feature = "cover")]
-pub use cover::jpeg_canvas;
+pub use cover::jpeg_pixels;

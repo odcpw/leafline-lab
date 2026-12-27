@@ -4,7 +4,15 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 
+[features]
+default = ["crossterm"]
+franken = ["dep:ftui"]
+crossterm = ["dep:crossterm"]
+rsuite = ["crossterm", "dep:rsuite"]
+
 [dependencies]
-ftui = { version = "0.7", features = ["crossterm"] }
+rsuite = { path = "../rsuite", optional = true }
+ftui = { version = "=0.7.0", features = ["crossterm"], optional = true }
+crossterm = { version = "=0.29.0", default-features = false, features = ["events", "bracketed-paste"], optional = true }
 unicode-width = "0.2"
 unicode-segmentation = "1"

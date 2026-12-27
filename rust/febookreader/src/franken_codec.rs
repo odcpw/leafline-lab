@@ -5,8 +5,7 @@ use image::{DynamicImage, ImageFormat, RgbaImage};
 use resvg::{tiny_skia::Pixmap, usvg::Tree};
 use std::io::Cursor;
 
-#[path = "../../rsuite/src/canvas.rs"]
-mod canvas;
+use crate::canvas;
 
 // Leave room for the decoder's coefficient and sample planes as well as
 // output pixels. The reader already bounds compressed EPUB members at 8 MiB.

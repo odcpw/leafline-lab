@@ -5,7 +5,7 @@ use crate::{
     store::ShelfItem,
 };
 use anyhow::{Context, Result, ensure};
-use ftui::{Cmd, KeyCode as K, KeyEvent};
+use f_suite_ui::terminal::{Cmd, KeyCode as K, KeyEvent};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
