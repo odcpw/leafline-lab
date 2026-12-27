@@ -92,17 +92,19 @@ impl Reader {
         let (id, pos) = db.enter(&key, &book)?;
         let marks = db.reading_marks(&id, &book)?;
         let annotations = db.reading_notes(&id, &book)?;
-        let grid = db.preference("grid", 1)? != 0;
-        let margin = db.preference("margin", 3)?.min(10);
+        let settings = db.preferences()?;
+        let setting = |key: &str, default| settings.get(key).copied().unwrap_or(default);
+        let grid = setting("grid", 1) != 0;
+        let margin = setting("margin", 3).min(10);
         let spacing = Spacing {
-            paragraph: db.preference("paragraph", 1)?.min(3),
-            indent: db.preference("indent", 0)?.min(8),
-            line: db.preference("line", 0)?.min(1),
+            paragraph: setting("paragraph", 1).min(3),
+            indent: setting("indent", 0).min(8),
+            line: setting("line", 0).min(1),
         };
 
-        let mode = db.preference("palette", 0)? % 3;
-        let width = db.preference("width", 72)?.clamp(32, 110);
-        let focus = db.preference("focus", 0)? != 0;
+        let mode = setting("palette", 0) % 3;
+        let width = setting("width", 72).clamp(32, 110);
+        let focus = setting("focus", 0) != 0;
         let theme_path = theme::colors_path();
         let palette = Theme::load(mode, &theme_path);
         let flow = RefCell::new(Flow::new(&book, pos.chapter, width, 24, spacing));

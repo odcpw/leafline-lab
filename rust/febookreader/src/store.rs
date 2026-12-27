@@ -147,13 +147,16 @@ impl Store {
                     .context("Database path is not UTF-8")?
                     .to_owned(),
             )?;
+            // Initialize the whole schema with a single durable commit.
             db.execute_batch_sync("PRAGMA busy_timeout=3000;
+            BEGIN;
             CREATE TABLE IF NOT EXISTS books(path TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL, chapter INTEGER NOT NULL, block INTEGER NOT NULL, offset INTEGER NOT NULL, percent INTEGER NOT NULL, opened INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS marks(path TEXT NOT NULL, chapter INTEGER NOT NULL, block INTEGER NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY(path,chapter,block,offset));
             CREATE TABLE IF NOT EXISTS locations(id TEXT PRIMARY KEY, file TEXT NOT NULL, digest TEXT NOT NULL, added INTEGER NOT NULL, hidden INTEGER NOT NULL, finished INTEGER NOT NULL, stamp TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS annotations(path TEXT NOT NULL, chapter INTEGER NOT NULL, block INTEGER NOT NULL, offset INTEGER NOT NULL, last_byte INTEGER NOT NULL, note TEXT NOT NULL, PRIMARY KEY(path,chapter,block,offset));
             CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY);
-            CREATE TABLE IF NOT EXISTS preferences(name TEXT PRIMARY KEY, value INTEGER NOT NULL);")?;
+            CREATE TABLE IF NOT EXISTS preferences(name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+            COMMIT;")?;
             db
         };
         Ok(Self {
@@ -299,11 +302,11 @@ impl Store {
                     let added = item.map_or_else(now, |r| (r.added as i64).into());
                     if item.is_none() {
                         tx.execute_with_params_sync(
-                            "INSERT INTO books(path,title,author,chapter,block,offset,percent,opened) VALUES (?,?,?,?,?,?,0,0)",
+                            "INSERT INTO books(path,title,author,chapter,block,offset,percent,opened) VALUES (?,?,?,?,?,?,0,?)",
                             &[id.as_str().into(),meta.title.as_str().into(),meta.author.as_str().into(),
-                              (meta.start.chapter as i64).into(),(meta.start.block as i64).into(),(meta.start.byte as i64).into()])?;
-                    }
-                    if opened {
+                              (meta.start.chapter as i64).into(),(meta.start.block as i64).into(),(meta.start.byte as i64).into(),
+                              if opened { now() } else { 0_i64.into() }])?;
+                    } else if opened {
                         tx.execute_with_params_sync(
                             "UPDATE books SET title=?,author=?,opened=? WHERE path=?",
                             &[
@@ -564,6 +567,16 @@ impl Store {
             .execute_with_params_sync(sql, &values(key, pos))?;
         Ok(())
     }
+    /// Read the display settings as one snapshot and one worker request.
+    #[cfg(not(feature = "shelf"))]
+    pub fn preferences(&self) -> Result<BTreeMap<String, usize>> {
+        self.connection
+            .query_sync("SELECT name,value FROM preferences")?
+            .iter()
+            .map(|row| Ok((s(row, 0)?, n(row, 1)?)))
+            .collect()
+    }
+
     #[cfg(not(feature = "shelf"))]
     pub fn preference(&self, key: &str, default: usize) -> Result<usize> {
         self.connection
@@ -734,6 +747,10 @@ mod private_shelf {
                 }
                 Ok(())
             })
+        }
+
+        pub fn preferences(&self) -> Result<BTreeMap<String, usize>> {
+            Ok(self.connection.read().preferences.clone())
         }
 
         pub fn preference(&self, key: &str, default: usize) -> Result<usize> {
