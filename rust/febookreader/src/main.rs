@@ -103,8 +103,17 @@ fn main() -> Result<()> {
         app.show_library()?;
     }
     app.note = warning;
-    f_suite_ui::terminal::App::fullscreen(app)
-        .with_mouse()
-        .run()?;
+    let reader = f_suite_ui::terminal::App::fullscreen(app).with_mouse();
+    // Page turns are event driven. The default 16 ms animation budget can
+    // expire between a Kitty upload and the cells that make it visible,
+    // deferring presentation until the next input poll. This is a deadline,
+    // not a sleep: finished frames are presented immediately.
+    #[cfg(feature = "frankensuite")]
+    let reader = reader.with_budget(
+        f_suite_ui::terminal::render::budget::FrameBudgetConfig::strict(
+            std::time::Duration::from_secs(1),
+        ),
+    );
+    reader.run()?;
     Ok(())
 }
