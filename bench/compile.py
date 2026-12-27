@@ -37,17 +37,20 @@ def measure(command, cwd, env, binary):
 
 def measure_build(name, dest, jobs):
     binary = dest / READERS[name]
-    app = binary.relative_to(dest).parts[0]
+    language, app = binary.relative_to(dest).parts[:2]
+    source = ROOT / language
+    shutil.copytree(ROOT / 'assets', dest / 'assets')
+    dest = dest / language
     arm = binary.name
     env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_BUILD_JOBS=str(jobs),
                LC_ALL='C.UTF-8', CARGO_TERM_COLOR='never')
     cwd = dest / app
     exclude = shutil.ignore_patterns('build', 'target', 'bin', '.tools', '.blood', '__pycache__')
     if app == 'febookreader':
-        projects = [app, 'rsuite', 'f-suite-ui', 'assets']
+        projects = [app, 'rsuite', 'f-suite-ui']
         edit = cwd / 'src/main.rs'
         before, after = 'Choose a book to inspect', 'Select a book to inspect'
-        env.setdefault('CARGO_TARGET_DIR', str(ROOT / app / 'target'))
+        env.setdefault('CARGO_TARGET_DIR', str(source / app / 'target'))
         command = ['./build.sh', arm]
     elif app == 'abookreader':
         projects = [app, 'asuite']
@@ -55,13 +58,13 @@ def measure_build(name, dest, jobs):
         edit = cwd / 'src/main.S'
         before, after = 'Usage: aebookreader', 'Usage: Aebookreader'
     else:
-        projects = [app, 'bsuite', 'assets']
+        projects = [app, 'bsuite']
         command = ['./build.sh', 'compile', arm]
         env['BLOOD_BUILD_HOME'] = str(dest / 'cache')
         edit = cwd / 'build' / arm / 'main.blood'
         before, after = 'Usage: bebookreader', 'Usage: Bebookreader'
     for project in projects:
-        shutil.copytree(ROOT / project, dest / project, symlinks=True, ignore=exclude)
+        shutil.copytree(source / project, dest / project, symlinks=True, ignore=exclude)
 
     if app == 'febookreader':
         # Precompile third-party crates, then force all local crates for this arm.
@@ -70,16 +73,16 @@ def measure_build(name, dest, jobs):
             for path in (dest / d / 'src').rglob('*.rs'):
                 path.touch()
     if app == 'bebookreader':
-        (cwd / '.tools').symlink_to(ROOT / app / '.tools', target_is_directory=True)
+        (cwd / '.tools').symlink_to(source / app / '.tools', target_is_directory=True)
         deps = Path('build') / arm / '.blood/pkgs'
-        shutil.copytree(ROOT / app / deps, cwd / deps)
+        shutil.copytree(source / app / deps, cwd / deps)
         subprocess.run(['./build.sh', 'prepare', arm], cwd=cwd, env=env, check=True, stdout=sys.stderr)
 
     full, full_log = measure(command, cwd, env, binary)
-    source = edit.read_text()
-    if source.count(before) != 1:
+    original = edit.read_text()
+    if original.count(before) != 1:
         sys.exit('edit location changed')
-    edit.write_text(source.replace(before, after))
+    edit.write_text(original.replace(before, after))
     changed, edit_log = measure(command, cwd, env, binary)
     if full['sha256'] == changed['sha256']:
         sys.exit('edit did not change the program')

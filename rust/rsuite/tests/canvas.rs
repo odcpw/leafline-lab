@@ -8,7 +8,7 @@ use std::io::{Cursor, Read};
 #[test]
 fn cover_retains_all_overlay_pixels() {
     let mut book = zip::ZipArchive::new(Cursor::new(include_bytes!(
-        "../../assets/the-wind-in-the-willows.epub"
+        "../../../assets/the-wind-in-the-willows.epub"
     )))
     .unwrap();
     let mut svg = Vec::new();

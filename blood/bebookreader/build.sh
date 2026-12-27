@@ -42,7 +42,7 @@ SUMS
 
 prepare() {
     mkdir -p "$dir" assets
-    cp ../assets/the-wind-in-the-willows.epub assets/
+    cp ../../assets/the-wind-in-the-willows.epub assets/
     local tmp
     tmp=$(mktemp -d build/.source.XXXXXXXX)
     cp src/*.blood src/package.lock "$tmp/"

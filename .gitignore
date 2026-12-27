@@ -2,12 +2,9 @@
 target/
 __pycache__/
 *.pyc
-/abookreader/bin/
-/abookreader/build/
-/asuite/build/
-/rebookreader/build/
+/assembly/abookreader/bin/
+/assembly/abookreader/build/
+/assembly/abookreader/assets/
+/assembly/asuite/build/
+/rattle/rebookreader/build/
 bazel-*
-/bebookreader/.tools/
-/bebookreader/.blood/
-/bebookreader/build/
-/bebookreader/bin/

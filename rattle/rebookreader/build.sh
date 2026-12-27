@@ -48,5 +48,5 @@ for arm in "${arms[@]}"; do
     dest="$root/build/bin/$arm"
     mkdir -p "$dest/assets"
     install -m755 "$exe" "$dest/rebookreader"
-    install -m644 "$root/../assets/the-wind-in-the-willows.epub" "$dest/assets/"
+    install -m644 "$root/../../assets/the-wind-in-the-willows.epub" "$dest/assets/"
 done

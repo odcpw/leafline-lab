@@ -1,17 +1,17 @@
 """Build names, expected locations and private XDG directories."""
 RATTLE = {'rattle': 'original', 'scalar': 'scalar', 'rattlesuite': 'suite'}
 READERS = {
-    'rust': 'febookreader/target/original',
-    'rsuite': 'febookreader/target/rsuite',
-    'rsuite-shelf': 'febookreader/target/rsuite-shelf',
-    'frankensearch': 'febookreader/target/frankensearch',
-    'frankensuite': 'febookreader/target/frankensuite',
-    'blood': 'bebookreader/bin/original',
-    'bsuite': 'bebookreader/bin/suite',
-    'assembly': 'abookreader/bin/system',
-    'asuite': 'abookreader/bin/full',
-    'next': 'abookreader/bin/next',
-    **{k: f'rebookreader/build/bin/{v}/rebookreader' for k, v in RATTLE.items()},
+    'rust': 'rust/febookreader/target/original',
+    'rsuite': 'rust/febookreader/target/rsuite',
+    'rsuite-shelf': 'rust/febookreader/target/rsuite-shelf',
+    'frankensearch': 'rust/febookreader/target/frankensearch',
+    'frankensuite': 'rust/febookreader/target/frankensuite',
+    'blood': 'blood/bebookreader/bin/original',
+    'bsuite': 'blood/bebookreader/bin/suite',
+    'assembly': 'assembly/abookreader/bin/system',
+    'asuite': 'assembly/abookreader/bin/full',
+    'next': 'assembly/abookreader/bin/next',
+    **{k: f'rattle/rebookreader/build/bin/{v}/rebookreader' for k, v in RATTLE.items()},
 }
 DATA_DIR = {
     'rust': 'febookreader', 'rsuite': 'febookreader', 'rsuite-shelf': 'febookreader',

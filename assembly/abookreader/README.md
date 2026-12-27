@@ -28,8 +28,8 @@ From the repository root on x86-64 Linux, use GCC, GNU Make, GNU binutils and
 GNU patch. The static builds need no system library development packages.
 
 ```sh
-make -j2 -C abookreader static
-abookreader/bin/next --preview 124x37 --sample
+make -j2 -C assembly/abookreader static
+assembly/abookreader/bin/next --preview 124x37 --sample
 ```
 
 The system link also needs a recent glibc and development packages providing
@@ -41,8 +41,8 @@ librsvg-2.0 libwebp libpng libturbojpeg libutf8proc sqlite3 libpcre2-8 icu-uc
 ```
 
 ```sh
-make -j2 -C abookreader
-make -C abookreader check
+make -j2 -C assembly/abookreader
+make -C assembly/abookreader check
 ```
 
 The second command runs the assembly reader's Python 3 CLI and PTY suites
@@ -58,11 +58,11 @@ private profile. Choose a new directory for each variant.
 ```sh
 profile=$(mktemp -d)
 env -i PATH=/usr/bin HOME="$profile" TERM=xterm-256color LANG=C.UTF-8 \
-    abookreader/bin/next --sample
+    assembly/abookreader/bin/next --sample
 ```
 
 Press Space to turn a page, `/` to search, `l` for the shelf, `?` for help
-and `q` to quit. Keep the `assets` symlink next to `bin` for sample discovery.
+and `q` to quit. Make copies the shared EPUB into `assets/` next to `bin/`.
 All links retain the original CLI name and `aebookreader` XDG data and cache
 directories. Running without isolation can open an existing profile.
 
@@ -77,4 +77,4 @@ The ASuite database engine supports the reader's exact SQL and schema, without
 WAL or arbitrary queries. Keep backups of valuable notes.
 
 See the [ASuite reader scope and notices](../asuite/README.md) and the
-[book notice](../assets/BOOK-LICENSE.md).
+[book notice](../../assets/BOOK-LICENSE.md).

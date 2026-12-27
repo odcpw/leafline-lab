@@ -16,7 +16,7 @@ pub fn needs_metadata(title: &str, author: &str) -> bool {
 }
 
 pub const SAMPLE: &str = "leafline:willows";
-const SAMPLE_EPUB: &[u8] = include_bytes!("../../assets/the-wind-in-the-willows.epub");
+const SAMPLE_EPUB: &[u8] = include_bytes!("../../../assets/the-wind-in-the-willows.epub");
 const ENTRY_LIMIT: usize = 8 * 1024 * 1024;
 const BOOK_LIMIT: usize = 64 * 1024 * 1024;
 

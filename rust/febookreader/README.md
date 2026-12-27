@@ -16,9 +16,9 @@ On Linux, install rustup, a C compiler and a linker. From this directory, run th
 
 ```sh
 ./build.sh
-../leafline read rust --inspect ../assets/the-wind-in-the-willows.epub
-../leafline read frankensuite --inspect ../assets/the-wind-in-the-willows.epub
-../leafline read rsuite
+../../leafline read rust --inspect ../../assets/the-wind-in-the-willows.epub
+../../leafline read frankensuite --inspect ../../assets/the-wind-in-the-willows.epub
+../../leafline read rsuite
 ```
 
 Run `./build.sh frankensearch frankensuite` to build only that pair. The script uses nightly Cargo’s `-Zgit=shallow-deps` for a smaller initial download of the pinned FrankenManim Git dependency. This flag is optional for manual Cargo builds with a full checkout.
@@ -100,7 +100,7 @@ Publisher CSS, fixed-layout rendering, PDF and DRM are outside this version’s 
 
 ## Included book
 
-The bundled EPUB packages the source edition of *The Wind in the Willows* by Kenneth Grahame, including its colophon and rights information. [Standard Ebooks source revision](https://github.com/standardebooks/kenneth-grahame_the-wind-in-the-willows/tree/78d1d426c9a233532f50245a8b33495f78616047) · [Edition license](../assets/BOOK-LICENSE.md)
+The bundled EPUB packages the source edition of *The Wind in the Willows* by Kenneth Grahame, including its colophon and rights information. [Standard Ebooks source revision](https://github.com/standardebooks/kenneth-grahame_the-wind-in-the-willows/tree/78d1d426c9a233532f50245a8b33495f78616047) · [Edition license](../../assets/BOOK-LICENSE.md)
 
 ## Local verification
 

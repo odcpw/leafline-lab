@@ -55,7 +55,12 @@ build/full.debug build/next.debug:
 	@! grep -Eq 'INTERP|NEEDED|TEXTREL|RWE' $@.elf
 	@grep -q GNU_STACK $@.elf && grep -q GNU_RELRO $@.elf
 	@test -z "$$(nm --undefined-only $@)"
-bin/%: build/%.debug
+# A source ZIP may lose symlinks. Keep the sample beside the binaries.
+sample := assets/the-wind-in-the-willows.epub
+$(sample): ../../$(sample)
+	@mkdir -p $(@D)
+	@cp $< $@
+bin/%: build/%.debug | $(sample)
 	@mkdir -p bin
 	objcopy --strip-all $< $@.tmp
 	@mv $@.tmp $@

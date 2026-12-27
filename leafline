@@ -4,6 +4,8 @@ import argparse
 import os
 from pathlib import Path
 import sys
+import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parent
 TOOLS = ROOT / 'bench'
@@ -11,9 +13,47 @@ sys.path.insert(0, str(TOOLS))
 from builds import READERS, RATTLE
 
 
+SAMPLE = ROOT / 'assets/the-wind-in-the-willows.epub'
+
+
+def demo(name):
+    """Build only the chosen reader as needed. Discard sample progress on exit."""
+    binary = ROOT / READERS[name]
+    language, app = Path(READERS[name]).parts[:2]
+    project = ROOT / language / app
+    if not os.access(binary, os.X_OK):
+        if language == 'assembly':
+            build = ['make', '-j2', binary.name]
+        elif language == 'rust':
+            build = ['sh', 'build.sh', binary.name]
+        elif language == 'blood':
+            build = ['bash', 'build.sh', 'all', binary.name]
+        else:
+            build = ['bash', 'build.sh', RATTLE[name]]
+        print(f'Building {name} in {language}/{app} with {" ".join(build)}', flush=True)
+        try:
+            subprocess.run(build, cwd=project, check=True)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            sys.exit(f'{exc}\nSee {language}/{app}/README.md for build requirements.')
+    with tempfile.TemporaryDirectory(prefix='leafline-') as home:
+        env = dict(os.environ, HOME=home)
+        for key in ('XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME'):
+            env[key] = str(Path(home) / key)
+            Path(env[key]).mkdir(mode=0o700)
+        command = [binary]
+        if name in RATTLE:
+            env['REBOOKREADER_VARIANT'] = RATTLE[name]
+            command = ['bash', project / 'run']
+        return subprocess.run([*command, SAMPLE], cwd=home, env=env).returncode
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    sub = p.add_subparsers(dest='command', required=True)
+    sub = p.add_subparsers(dest='command')
+    rank = sub.add_parser('rank', help='rank a recorded comparison without building anything')
+    rank.add_argument('file', type=Path, nargs='?', default=ROOT / 'results/run.json')
+    trial = sub.add_parser('try', help='build if needed and open the sample in a temporary profile')
+    trial.add_argument('name', choices=READERS, nargs='?', default='next')
     read = sub.add_parser('read', help='use a separate local profile per build')
     read.add_argument('name', choices=READERS)
     read.add_argument('arguments', nargs=argparse.REMAINDER, help='reader flags and book path')
@@ -23,6 +63,15 @@ def main():
     check.add_argument('--extended', action='store_true', help='also run generated EPUB, TXT and shelf cases')
     check.add_argument('names', nargs='*', metavar='BUILD', help='defaults to all builds')
     args = p.parse_args()
+    if args.command in (None, 'rank'):
+        from ranking import show
+        try:
+            show(getattr(args, 'file', ROOT / 'results/run.json'))
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            p.error(f'cannot rank this comparison ({exc})')
+        return
+    if args.command == 'try':
+        sys.exit(demo(args.name))
     names = [args.name] if args.command == 'read' else (args.names or list(READERS))
     if len(set(names)) != len(names):
         p.error('supply each build only once')
@@ -33,7 +82,7 @@ def main():
             p.error(f'build {READERS[name]} first (see README.md)')
     if args.command == 'compare':
         command = [sys.executable, '-IBS', str(TOOLS / 'qualify.py'), '--book',
-                   str(ROOT / 'assets/the-wind-in-the-willows.epub'), '--rounds', str(args.rounds)]
+                   str(SAMPLE), '--rounds', str(args.rounds)]
         if args.block:
             command += ['--block', args.block]
         if args.extended:
@@ -51,7 +100,7 @@ def main():
         os.environ[key] = str(base / 'leafline-lab' / args.name)
     if args.name in RATTLE:
         os.environ['REBOOKREADER_VARIANT'] = RATTLE[args.name]
-        path = ROOT / 'rebookreader/run'
+        path = ROOT / 'rattle/rebookreader/run'
     else:
         path = ROOT / READERS[args.name]
     os.execv(path, [str(path), *args.arguments])

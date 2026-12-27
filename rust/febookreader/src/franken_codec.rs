@@ -82,7 +82,7 @@ mod tests {
     #[test]
     fn bundled_jpeg_uses_the_canvas_and_png_path() {
         let mut archive = zip::ZipArchive::new(Cursor::new(include_bytes!(
-            "../../assets/the-wind-in-the-willows.epub"
+            "../../../assets/the-wind-in-the-willows.epub"
         )))
         .unwrap();
         let mut svg = Vec::new();

@@ -7,29 +7,29 @@ This is the Blood version of Leafline, a local reader for reflowable EPUB 2/3 an
 Use x86-64-v3 Linux with Bash, curl, GNU tar, coreutils, GNU patch, Git, Clang 16 or later and the linker headers and libraries for PangoCairo, Pango, GObject and Cairo. On Arch the graphics packages are `pango`, `glib2` and `cairo`. From the repository root run
 
 ```bash
-./bebookreader/build.sh
-./bebookreader/build.sh test
+./blood/bebookreader/build.sh
+./blood/bebookreader/build.sh test
 ./leafline read blood --sample
 ./leafline read bsuite --library
 ```
 
 The first build downloads the [Blood v0.0.20 SDK](https://github.com/anomalyco/blood/releases/tag/v0.0.20) to this project's ignored `.tools/` directory. The Linux archive SHA-256 is `84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7`. The script checks the archive and two compiler binaries. [package.lock](src/package.lock) pins all eight dependencies to [anomalyco/blood commit aca318dd](https://github.com/anomalyco/blood/tree/aca318dd3399d2e5fd63f1c4ac201eb34419c615). Blood is copyright 2026 Anomaly, distributed under the [upstream MIT license](BLOOD-LICENSE). This repository contains the reader and its build instructions. The SDK and external package sources are fetched separately.
 
-The script stages the unmodified `src/` reader for `original`. For `suite` it applies two patches without fuzz and copies the additional Blood source modules. The pinned compiler builds them together in the `reader` namespace. It requires an accepted source graph before a frozen build, so compilation includes `blood check` followed by `blood --frozen build --release`. There is no daemon. Keep `bebookreader/assets/` beside `bebookreader/bin/` when moving the binaries. The sample is copied from the shared [edition](../assets/BOOK-LICENSE.md).
+The script stages the unmodified `src/` reader for `original`. For `suite` it applies two patches without fuzz and copies the additional Blood source modules. The pinned compiler builds them together in the `reader` namespace. It requires an accepted source graph before a frozen build, so compilation includes `blood check` followed by `blood --frozen build --release`. There is no daemon. Keep `assets/` beside `bin/` when moving the binaries. The sample is copied from the shared [edition](../../assets/BOOK-LICENSE.md).
 
 ## Reproduce a rebuild
 
 The following phases can be used separately. Here `suite` can be replaced by `original`.
 
 ```bash
-cd bebookreader
+cd blood/bebookreader
 ./build.sh prepare suite
 export BLOOD_BUILD_HOME="$(mktemp -d)"
 ./build.sh compile suite
 ./build.sh test suite
 ```
 
-Preparation fetches and verifies packages and refreshes the generated sources under `build/suite/`. With a populated registry it uses offline package resolution. Compilation uses only the prepared directory, SDK and package receipts. A fresh `BLOOD_BUILD_HOME` gives a new compiler store and object cache. For an edit timing, reuse that home after changing a help string in the **staged** `build/suite/main.blood`. Run `prepare` again to restore the checked-in sources. The [shared timing harness](../bench/compile.py) performs this experiment in a disposable directory.
+Preparation fetches and verifies packages and refreshes the generated sources under `build/suite/`. With a populated registry it uses offline package resolution. Compilation uses only the prepared directory, SDK and package receipts. A fresh `BLOOD_BUILD_HOME` gives a new compiler store and object cache. For an edit timing, reuse that home after changing a help string in the **staged** `build/suite/main.blood`. Run `prepare` again to restore the checked-in sources. The [shared timing harness](../../bench/compile.py) performs this experiment in a disposable directory.
 
 ## Use and scope
 

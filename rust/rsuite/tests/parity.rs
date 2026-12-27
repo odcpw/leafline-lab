@@ -66,7 +66,7 @@ fn malformed_escapes_and_padding() {
 
 #[test]
 fn every_bundled_member_matches_and_rejects_crc_damage() {
-    let book = include_bytes!("../../assets/the-wind-in-the-willows.epub");
+    let book = include_bytes!("../../../assets/the-wind-in-the-willows.epub");
     let mut reference = zip::ZipArchive::new(Cursor::new(book)).unwrap();
     let mut candidate = Archive::new(Cursor::new(book)).unwrap();
     for i in 0..reference.len() {

@@ -20,14 +20,14 @@ git clone https://github.com/anthropics/rattle.git "$RATTLE_ROOT"
 git -C "$RATTLE_ROOT" checkout --detach 3237c1496bb7566637d2bacf51c67d8c984d4e56
 (cd "$RATTLE_ROOT/antt" && rustup target add x86_64-unknown-linux-musl)
 (cd "$RATTLE_ROOT/rattle" && ./bootstrap.sh)
-./rebookreader/build.sh
+./rattle/rebookreader/build.sh
 ```
 
 The upstream AnTT toolchain file selects nightly-2026-08-15. [Upstream bootstrap instructions](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle#building-from-source) explain the matching stages. If the pinned toolchain is already bootstrapped, set `RATTLE_ROOT` to that checkout and run the last command. The path must contain `antt/`, `rattle/` and `x86-model/`.
 
-`build.sh` accepts a single build name or builds all three. Bazel resolves dependencies first. The build then disables fetching, requests O3 whole-program compilation with fallback disabled, rechecks the upstream proofs using `--define=checked=off`, compares each executable to its verdict and rejects an axioms sidecar. Use `OFFLINE=1` only with a fully populated Bazel cache. Each output directory in `rebookreader/build/bin/` contains `rebookreader` and the sample EPUB under `assets/`. The compiler itself and its trust assumptions are described in [Rattle's threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md). A successful build supplies no proof of behavioral parity or safe handling of hostile EPUBs.
+`build.sh` accepts a single build name or builds all three. Bazel resolves dependencies first. The build then disables fetching, requests O3 whole-program compilation with fallback disabled, rechecks the upstream proofs using `--define=checked=off`, compares each executable to its verdict and rejects an axioms sidecar. Use `OFFLINE=1` only with a fully populated Bazel cache. Each output directory in `rattle/rebookreader/build/bin/` contains `rebookreader` and the sample EPUB under `assets/`. The compiler itself and its trust assumptions are described in [Rattle's threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md). A successful build supplies no proof of behavioral parity or safe handling of hostile EPUBs.
 
-To inspect the exact generated packages without a Rattle installation, use `python3 -IBS rebookreader/stage.py /path/to/new-directory`. Staging applies `original.patch` to a copy of the specialized library to make the scalar build. It rejoins the historical crate, applies `historical.patch` and checks the digest of every original source and proof file. The generated `suite/` and `scalar/` trees differ only in three codec files and their Bazel package labels.
+To inspect the exact generated packages without a Rattle installation, use `python3 -IBS rattle/rebookreader/stage.py /path/to/new-directory`. Staging applies `original.patch` to a copy of the specialized library to make the scalar build. It rejoins the historical crate, applies `historical.patch` and checks the digest of every original source and proof file. The generated `suite/` and `scalar/` trees differ only in three codec files and their Bazel package labels.
 
 ## Run
 
@@ -37,7 +37,7 @@ To inspect the exact generated packages without a Rattle installation, use `pyth
 ./leafline read rattle --inspect assets/the-wind-in-the-willows.epub
 ```
 
-The root launcher separates profiles by build. For direct use, `REBOOKREADER_VARIANT=suite ./rebookreader/run [BOOK]` selects the current reader. Direct use shares the same profile between suite and scalar. The wrapper saves and restores terminal settings with `stty` because the pinned Linux ABI lacks `TCSETS`. Interactive measurements use a preconfigured private raw PTY and execute the binary directly. Terminal dimensions update on the next input event.
+The root launcher separates profiles by build. For direct use, `REBOOKREADER_VARIANT=suite ./rattle/rebookreader/run [BOOK]` selects the current reader. Direct use shares the same profile between suite and scalar. The wrapper saves and restores terminal settings with `stty` because the pinned Linux ABI lacks `TCSETS`. Interactive measurements use a preconfigured private raw PTY and execute the binary directly. Terminal dimensions update on the next input event.
 
 Space turns a page. Press **c** for contents, **/** for find, **s** to search the shelf, **b** to bookmark, **a** to write a note and **?** for help. Press **o** to browse, **Enter** to open a directory or book, **Backspace** to go up and **Ctrl+L** to type or paste a path. Press **w** to toggle indexing of the current folder. Watched folders are rescanned on startup or with **r** in the bookshelf. Scanning skips hidden names and symlink entries and caps work at 8,192 directory entries, 512 new book attempts and 12 levels. No folders are watched by default.
 
