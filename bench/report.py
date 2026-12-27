@@ -4,8 +4,9 @@ import argparse
 import json
 from statistics import median, quantiles
 
-PAIRS = [('rust', 'frankensuite'), ('rust', 'rsuite'), ('frankensuite', 'rsuite'),
-         ('blood', 'bsuite'), ('assembly', 'asuite'), ('rattle', 'rattlesuite')]
+GENERAL = {'frankensuite': 'rust', 'rsuite': 'rust', 'bsuite': 'blood',
+           'asuite': 'assembly', 'rattlesuite': 'rattle'}
+PAIRS = [(base, suite) for suite, base in GENERAL.items()] + [('frankensuite', 'rsuite')]
 LATENCY = {'First text': 'fresh_opening_ms', 'Text + PNG': 'fresh_prose_png_ms',
            'Cached text': 'warm_opening_ms', 'Page': 'warm_page_ms', 'Find': 'warm_find_ms',
            'Inspect': 'inspect_new_exit_ms'}
@@ -71,17 +72,36 @@ def calculate(run, *, half=False):
 
 
 def merge(first, second):
-    for run, label in [(first, 'forward'), (second, 'reverse')]:
-        n, _, samples = calculate(run, half=True)
-        if run['block'] != label or n != len(samples) or samples.keys() != run['sha256'].keys():
+    repeat = first['block'] == second['block'] == 'combined'
+    labels = ('combined', 'combined') if repeat else ('forward', 'reverse')
+    for run, label in zip((first, second), labels):
+        n, _, samples = calculate(run, half=not repeat)
+        expected = len(samples) * (2 if repeat else 1)
+        if run['block'] != label or n != expected or samples.keys() != run['sha256'].keys():
             raise ValueError(f'expected one {label} block')
-    exclude = {'block', 'qualification', 'timing'}
+    exclude = {'block', 'qualification', 'second_qualification', 'timing'}
     def metadata(run):
         return {k: v for k, v in run.items() if k not in exclude}
     if metadata(first) != metadata(second):
         raise ValueError('different binaries, recorded settings or inputs')
     a, b = first['timing'], second['timing']
-    if [row[::-1] for row in a['order']] != b['order'] or a['warmup'][::-1] != b['warmup']:
+    if repeat:
+        if a['samples'] == b['samples']:
+            raise ValueError('cannot combine the same measurements twice')
+        if any(a[key] != b[key] for key in ('order', 'warmup', 'second_warmup')):
+            raise ValueError('expected the same schedule in both runs')
+        for run in (first, second):
+            t = run['timing']
+            if ([row[::-1] for row in t['order'][:n//2]] != t['order'][n//2:]
+                    or t['warmup'][::-1] != t['second_warmup']):
+                raise ValueError('unbalanced repeat')
+            for key, record in run['second_qualification'].items():
+                if (record['errors'] or not all(record['gates'].values()) or
+                        record['checks']['inspect_new'] != run['qualification'][key]['checks']['inspect_new']):
+                    raise ValueError(f'failed repeat qualification for {key}')
+            if run['second_qualification'].keys() != samples.keys():
+                raise ValueError('incomplete repeat')
+    elif [row[::-1] for row in a['order']] != b['order'] or a['warmup'][::-1] != b['warmup']:
         raise ValueError('expected reversed order')
     for key in first['sha256']:
         def inspection(run):
@@ -94,6 +114,12 @@ def merge(first, second):
                   samples=samples, median=stats)
     result = dict(first, block='combined', rounds_requested=2*n, timing=timing,
                   second_qualification=second['qualification'])
+    if repeat:
+        timing.update(second_warmup=a['second_warmup'], third_warmup=b['warmup'],
+                      fourth_warmup=b['second_warmup'])
+        result.update(block='repeated', second_qualification=first['second_qualification'],
+                      third_qualification=second['qualification'],
+                      fourth_qualification=second['second_qualification'])
     calculate(result)
     return result
 
@@ -115,13 +141,20 @@ def report(run):
         print(f'## {title}\n')
         table(['Build', *columns],
               ([k, *(f'{v[m]:.3f}' for m in columns.values())] for k, v in stats.items()))
-    if run.get('block') == 'combined':
-        print('## First text and thumbnail ready, by block\n')
-        print('The second block reverses the build order of the first.\n')
-        def halves(v):
-            times = [trial['fresh_prose_png_ms'] for trial in v]
-            return [f'{median(half):.3f}' for half in (times[:n//2], times[n//2:])]
-        table(['Build', 'Forward', 'Reverse'], ([k, *halves(v)] for k, v in trials.items()))
+    if run.get('block') in ('combined', 'repeated'):
+        print('## Reading times by block\n')
+        print('Each column shows the median total wait over one block. '
+              'Every reader appears in every position once per block.\n')
+        size = len(trials)
+        columns = ['Forward', 'Reverse']
+        if run['block'] == 'repeated':
+            columns += ['Forward 2', 'Reverse 2']
+
+        def blocks(values):
+            for start in range(0, n, size):
+                yield f'{median(sum(totals(t)) for t in values[start:start+size]):.1f}'
+
+        table(['Build', *columns], ([k, *blocks(v)] for k, v in trials.items()))
     print('## Memory, file sizes and processor time\n')
     print('Memory values are in MiB. The shared files column counts whole mapped library files once per process. '
           'The CPU columns cover the whole interactive run, including saving state and exiting.\n')
@@ -138,7 +171,8 @@ def report(run):
     print('## How often did the second build win?\n')
     print('For each pair, compare the five-task totals within the same round. '
           'Negative percentages mean the second build finished faster. '
-          'The range covers the middle half of the paired changes.\n')
+          'The range covers the middle half of the paired changes. The main chart compares '
+          'the two median totals, so its percentages can differ from the median of these per-round changes.\n')
     rows = []
     for left, right in PAIRS:
         if left not in trials or right not in trials:
@@ -154,7 +188,7 @@ def report(run):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('data', type=Path)
-    p.add_argument('--merge', type=Path, metavar='REVERSE', help='combine matching forward and reverse blocks into JSON')
+    p.add_argument('--merge', type=Path, metavar='REVERSE', help='combine forward and reverse blocks or two complete runs')
     args = p.parse_args()
     data = json.loads(args.data.read_bytes())
     if args.merge:

@@ -14,6 +14,8 @@ Run `./leafline rank` to recalculate the [published ranking](../README.md) from 
 
 The [ranking code](ranking.py) adds the five response times in each round, then takes the median of those totals. Each task runs once. The pictures have a big influence because they move more data. Use the individual columns for a different reading mix. Compilation, memory and the 100-book check are separate.
 
+**vs fastest** compares each median total with the shortest median total. **vs general** compares it with the general build in the same language. Both use the unrounded times. A change of −20% means the suite took 80 ms where its baseline took 100 ms. For variation across rounds, see the [paired changes](../results/measurements.md#how-often-did-the-second-build-win) and [both blocks](../results/measurements.md#reading-times-by-block).
+
 ## Run it locally
 
 Use an ordinary user on x86-64 Linux with Python 3.11 or newer in `/usr/bin`, system Pillow, Bubblewrap, user namespaces and seccomp. Choose an available logical CPU for `taskset`. The published trials use CPU 3.
@@ -27,6 +29,8 @@ python3 -IBS bench/report.py forward.json --merge reverse.json > run.json
 ./leafline rank run.json
 python3 -IBS bench/report.py run.json
 ```
+
+The published ranking includes two complete runs because laptop load changed. To repeat it, save the two merged files as `first.json` and `second.json`, then run `python3 -IBS bench/report.py first.json --merge second.json > run.json`. Both runs use the same binaries, books and order.
 
 For a shorter test, choose a pair, for example `./leafline compare --rounds 4 blood bsuite > pair.json`. Exit status 0 means the requested builds passed. The JSON field `all_gates_passed` also requires all nine builds.
 

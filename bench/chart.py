@@ -6,9 +6,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bench"))
-from ranking import LABELS, extra_wait, ranking
+from ranking import LABELS, extra_wait, ranking, vs_general
 
 rounds, rows = ranking(ROOT / "results/run.json")
+waits = {name: total for total, name, *_ in rows}
 colors = {"Assembly": "#146655", "Blood": "#b13848", "Rust": "#b74717", "Rattle": "#365ba1"}
 ink, gray, paper = "#182622", "#50605b", "#fbf9f2"
 svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1192">',
@@ -33,25 +34,29 @@ text(69, 205, "Nine ways to build an ebook reader", 78, 750)
 text(74, 267, "Four real books. Open, turn pages, search and enlarge illustrations.", 40)
 rule(312, 3, ink)
 text(72, 370, "#", 29, 600, gray)
-text(151, 370, "Language", 31, 600, gray)
-text(395, 370, "Build", 31, 600, gray)
-text(775, 370, "Median total wait", 31, 600, gray)
-text(1326, 370, "ms", 31, 600, gray, True)
-text(1528, 370, "vs fastest", 31, 600, gray, True)
-scale = 400 / max(row[0] for row in rows)
+text(144, 370, "Language", 31, 600, gray)
+text(356, 370, "Build", 31, 600, gray)
+text(620, 370, "Median total wait", 31, 600, gray)
+text(1138, 370, "ms", 31, 600, gray, True)
+text(1324, 370, "vs fastest", 31, 600, gray, True)
+text(1528, 370, "vs general", 31, 600, gray, True)
+scale = 372 / max(row[0] for row in rows)
 for i, (total, name, *_tasks) in enumerate(rows):
     y = 398 + 72*i
     rule(y)
     language, variant = LABELS[name].split(" · ")
     color = colors[language]
     text(111, y+48, str(i+1), 32, 500, gray, True)
-    text(151, y+48, language, 36, 650, color)
-    text(395, y+48, variant, 35, 500)
-    svg.append(f'<rect x="775" y="{y+19}" width="{scale*total:.2f}" height="34" rx="3" fill="{color}"/>')
-    text(1326, y+49, f"{total:.1f}", 38, 650, ink, True)
-    text(1528, y+48, extra_wait(total, rows[0][0]), 35, 600, gray if i else color, True)
+    text(144, y+48, language, 36, 650, color)
+    text(356, y+48, variant, 35, 500)
+    svg.append(f'<rect x="620" y="{y+19}" width="{scale*total:.2f}" height="34" rx="3" fill="{color}"/>')
+    text(1138, y+49, f"{total:.1f}", 38, 650, ink, True)
+    text(1324, y+48, extra_wait(total, rows[0][0]), 35, 600, gray if i else color, True)
+    change = vs_general(name, waits)
+    accent = {"−": "#146655", "+": "#a33e26"}.get(change[0], gray)
+    text(1528, y+48, change, 35, 650, accent, True)
 rule(1046, 3, ink)
-text(72, 1129, "+% shows extra time compared with the fastest build.", 32, 500)
+text(72, 1129, "vs general compares wait times within each language.", 32, 500)
 text(1528, 1129, "github.com/odcpw/leafline-lab", 35, 600, "#146655", True)
 svg.append("</svg>")
 subprocess.run(["rsvg-convert", "-o", ROOT / "assets/reading-times.png"],
