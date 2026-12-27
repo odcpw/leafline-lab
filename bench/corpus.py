@@ -1,62 +1,24 @@
-"""Different inputs from the timed book. Constructed inside the test sandbox."""
-import zipfile
+"""Extended compatibility checks on the same four unmodified editions."""
+from pathlib import Path
+import json
 import subprocess
+from driver import EPUB, profile, interactive, inspect, require
+from large import NAME, STEPS
 
 
-def fixtures(root):
-    plain = root / 'Jane Austen - Persuasion.txt'
-    plain.write_text('\n\n'.join(f'Station {i:02}: the old railway.' for i in range(80)),
-                     encoding='utf-8')
-    weak = root / 'pg123.epub'
-    make_book(weak)
-    yield plain, ('Persuasion', 'Jane Austen'), False
-    yield weak, ('A Winter Voyage', 'Lou Grey'), True
-    for method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-        path = root / f'harbour {method}.epub'
-        with zipfile.ZipFile(path, 'w', compression=method) as z:
-            z.writestr('mimetype', 'application/epub+zip', compress_type=zipfile.ZIP_STORED)
-            z.writestr('META-INF/container.xml', '''<container><rootfiles>
-                <rootfile full-path="OPS/text.opf" media-type="application/oebps-package+xml"/>
-                </rootfiles></container>''')
-            z.writestr('OPS/text.opf', '''<package xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">
-                <metadata><dc:title>Rivers &amp; Roads</dc:title><dc:creator>Zoë Kay</dc:creator>
-                <dc:description>One trip.</dc:description></metadata><manifest>
-                <item id="c" href="Text/ch%201.xhtml" media-type="application/xhtml+xml"/>
-                <item id="d" href="Text/next.xhtml" media-type="application/xhtml+xml"/>
-                </manifest><spine><itemref idref="c"/><itemref idref="d"/></spine></package>''')
-            z.writestr('OPS/Text/ch 1.xhtml', '<html><body><p>Quiet water by the pier.</p><p>Amberquay lightship.</p><p>Another buoy.</p></body></html>')
-            z.writestr('OPS/Text/next.xhtml', '<html><body><p>Second harbour.</p></body></html>')
-        yield path, ('Rivers & Roads', 'Zoë Kay'), False
-
-
-def make_book(path):
-    with zipfile.ZipFile(path, 'w') as z:
-        z.writestr('mimetype', 'application/epub+zip')
-        z.writestr('META-INF/container.xml', '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>')
-        z.writestr('book.opf', '''<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-            <dc:title>pg123</dc:title><dc:creator>Unknown</dc:creator></metadata><manifest>
-            <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
-            <item id="n" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>
-            <item id="b" href="cover.svg" properties="cover-image" media-type="image/svg+xml"/>
-            <item id="c" href="plate.svg" media-type="image/svg+xml"/>
-            </manifest><spine><itemref idref="a"/></spine></package>''')
-        z.writestr('nav.xhtml', '''<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
-            <nav epub:type="toc"><a href="a.xhtml#front">Opening</a><a href="a.xhtml#start">Harbour lights</a></nav>
-            <nav epub:type="landmarks"><a epub:type="bodymatter" href="a.xhtml#start">Begin</a></nav></body></html>''')
-        z.writestr('a.xhtml', '''<html><body><p id="front">Title: A Winter Voyage</p><p>Author: Lou Grey</p>
-            <p id="start">Café au lait near the harbour.</p><img alt="Copper beacon" src="plate.svg"/>
-            <p>The signal was a <strong>golden</strong> flash.</p></body></html>''')
-        for name, w, h in [('cover', 420, 630), ('plate', 340, 112)]:
-            z.writestr(name+'.svg', f'''<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">
-                <rect width="{w}" height="{h}" fill="#203852"/><text x="8" y="33" font-size="26" fill="white">Ω {name}</text></svg>''')
-
-
-# Each key has to produce the corresponding visible output in this process.
-TEXT = [('text', b'', b'Station 00'), ('page_save', b' b', b'Bookmark saved'), ('highlight', b'h', b'Highlight'),
-        ('view', b'H', b'Station 14')]
-REOPEN = [('restored', b'', b'Station 14'), ('unmark', b'b', b'Bookmark removed')]
-CHAPTERS = [('river', b'', b'Quiet water by the pier.'), ('forward', b']', b'Second harbour.'),
-            ('back', b'[', b'Quiet water by the pier.')]
+PETER = EPUB.with_name('peter-rabbit.epub')
+JUNGLE = EPUB.with_name('jungle-book.epub')
+MOBY = EPUB.with_name(NAME)
+EDITIONS = [(MOBY, ('Moby Dick; Or, The Whale', 'Herman Melville'), False),
+            (PETER, ('The Tale of Peter Rabbit', 'Beatrix Potter'), True),
+            (JUNGLE, ('The Jungle Book', 'Rudyard Kipling'), True)]
+TEXT = [STEPS[0], STEPS[4], STEPS[5], STEPS[6], ('bookmark', b'b', b'Bookmark saved'),
+        ('highlight', b'h', b'Highlight'), ('view', b'H', b'Sagittarius')]
+REOPEN = [('restored', b'', b'Capricornus'), ('unmark', b'b', b'Bookmark removed')]
+PAGES = [('title', b'', b'Beatrix Potter'), ('publisher', b' ', b'FREDERICK WARNE'),
+         ('story', b' ', b'Mopsy')]
+CHAPTERS = [('title', b'', b'Rudyard Kipling'), ('contents', b']', b'Lukannon'),
+            ('forward', b']', b'bushy tail crossed'), ('back', b'[', b'Lukannon')]
 PANELS = [('opening', b'', b'The Mole had been working'), ('focus', b'f', b'Leave focus'),
           ('normal', b'f', b'CONTENTS'), ('theme', b'\x14', b'Parchment'),
           ('settings', b',', b'Paragraph gap')]
@@ -66,15 +28,12 @@ SHELF = [('opening', b'', b'The Mole had been working'), ('shelf', b'l', b'All b
 
 
 CROSS = [('opening', b'', b'The Mole had been working'), ('all_books', b's', b'Search all books'),
-         ('find_elsewhere', b'\x1b[200~amberquay\x1b[201~', b'lightship'),
-         ('jump', b'\r', b'Another buoy.')]
+         ('find_elsewhere', b'\x1b[200~dirgelike\x1b[201~', b'unharming sharks'),
+         ('jump', b'\r', b'padlocks on their mouths')]
 
 
 def exercise(command, raw, directory):
-    from pathlib import Path
-    from driver import EPUB, profile, interactive, inspect, require
     from worker import private_file, decode, unique
-    import json
     results = {}
     errors = {}
 
@@ -88,16 +47,15 @@ def exercise(command, raw, directory):
 
     with profile() as env:
         root = Path(env['HOME'])
-        for path, expected, cover in fixtures(root):
+        for path, expected, cover in EDITIONS:
             try:
                 obj = json.loads(inspect(command, env, {}, path), object_pairs_hook=unique)
                 fields = obj['title'], obj['author']
                 require(fields == expected, f'expected {expected}, got {fields}')
                 require(bool(obj['cover_path']) == cover, 'unexpected cover presence')
                 if cover:
-                    decode(private_file(Path(env['XDG_CACHE_HOME']), Path(obj['cover_path'])), (170, 255))
-                if path.name.startswith('harbour'):
-                    require(obj['description'] == 'One trip.', 'description mismatch')
+                    size = (170, 239) if path == PETER else (170, 260)
+                    decode(private_file(Path(env['XDG_CACHE_HOME']), Path(obj['cover_path'])), size)
                 results[path.name] = [*fields, obj['description'], cover]
             except Exception as exc:
                 errors[path.name] = str(exc)
@@ -118,7 +76,7 @@ def exercise(command, raw, directory):
                 results[name] = 'rejected'
             except Exception as exc:
                 errors[name] = str(exc)
-        plain = root / 'Jane Austen - Persuasion.txt'
+        plain = MOBY
         interact('txt', env, plain, TEXT)
         if 'txt' not in errors:
             interact('reopen_txt', env, None, REOPEN)
@@ -129,9 +87,8 @@ def exercise(command, raw, directory):
                 require(0 < results['txt_percent'] < 100, 'missing saved progress')
             except Exception as exc:
                 errors['txt_percent'] = str(exc)
-        for path in sorted(root.glob('harbour*.epub')):
-            interact('read_' + path.name, env, path, CHAPTERS)
-        interact('weak_metadata', env, root / 'pg123.epub', [('text', b'', 'Café au lait'.encode())])
+        interact('pages', env, PETER, PAGES)
+        interact('chapters', env, JUNGLE, CHAPTERS)
         interact('settings', env, EPUB, PANELS)
         interact('shelf', env, EPUB, SHELF)
         interact('across_books', env, EPUB, CROSS)

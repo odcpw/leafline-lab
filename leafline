@@ -14,9 +14,11 @@ from builds import READERS, RATTLE
 
 
 SAMPLE = ROOT / 'assets/the-wind-in-the-willows.epub'
+BOOKS = {'wind': SAMPLE, 'rabbit': SAMPLE.with_name('peter-rabbit.epub'),
+         'jungle': SAMPLE.with_name('jungle-book.epub'), 'moby': SAMPLE.with_name('moby-dick.txt')}
 
 
-def demo(name):
+def demo(name, book):
     """Build only the chosen reader as needed. Discard sample progress on exit."""
     binary = ROOT / READERS[name]
     language, app = Path(READERS[name]).parts[:2]
@@ -44,7 +46,7 @@ def demo(name):
         if name in RATTLE:
             env['REBOOKREADER_VARIANT'] = RATTLE[name]
             command = ['bash', project / 'run']
-        return subprocess.run([*command, SAMPLE], cwd=home, env=env).returncode
+        return subprocess.run([*command, book], cwd=home, env=env).returncode
 
 
 def main():
@@ -53,14 +55,16 @@ def main():
     rank = sub.add_parser('rank', help='rank a recorded comparison without building anything')
     rank.add_argument('file', type=Path, nargs='?', default=ROOT / 'results/run.json')
     trial = sub.add_parser('try', help='build if needed and open the sample in a temporary profile')
-    trial.add_argument('name', choices=READERS, nargs='?', default='next')
+    trial.add_argument('name', choices=READERS, nargs='?', default='asuite')
+    trial.add_argument('book', choices=BOOKS, nargs='?', default='wind')
     read = sub.add_parser('read', help='use a separate local profile per build')
     read.add_argument('name', choices=READERS)
     read.add_argument('arguments', nargs=argparse.REMAINDER, help='reader flags and book path')
     check = sub.add_parser('compare', help='run isolated checks, optionally take paired measurements')
     check.add_argument('--rounds', type=int, default=0, help='multiple of twice the reader count')
     check.add_argument('--block', choices=['forward', 'reverse'], help='one half of a balanced run')
-    check.add_argument('--extended', action='store_true', help='also run generated EPUB, TXT and shelf cases')
+    check.add_argument('--extended', action='store_true', help='check metadata, highlights, library and cross-book search')
+    check.add_argument('--library', action='store_true', help='import and search 100 books')
     check.add_argument('names', nargs='*', metavar='BUILD', help='defaults to all builds')
     args = p.parse_args()
     if args.command in (None, 'rank'):
@@ -71,7 +75,7 @@ def main():
             p.error(f'cannot rank this comparison ({exc})')
         return
     if args.command == 'try':
-        sys.exit(demo(args.name))
+        sys.exit(demo(args.name, BOOKS[args.book]))
     names = [args.name] if args.command == 'read' else (args.names or list(READERS))
     if len(set(names)) != len(names):
         p.error('supply each build only once')
@@ -87,6 +91,8 @@ def main():
             command += ['--block', args.block]
         if args.extended:
             command.append('--extended')
+        if args.library:
+            command.append('--library')
         for name in names:
             command.extend(['--' + name, str(ROOT / READERS[name])])
         os.execv(command[0], command)

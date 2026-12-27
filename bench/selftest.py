@@ -32,7 +32,7 @@ def fixture(raw, args):
     assert Path.cwd() == home and os.environ['PATH'] == '/nonexistent'
     assert 'DISPLAY' not in os.environ and 'WAYLAND_DISPLAY' not in os.environ
     assert args[-1] == str(d.EPUB)
-    prefix = 'reabookreader' if raw else 'febookreader'
+    prefix = 'rebookreader' if raw else 'febookreader'
     thumb = Path(os.environ['XDG_CACHE_HOME']) / prefix / 'shelf/test.png'
     thumb.parent.mkdir(parents=True, exist_ok=True)
     thumb.write_bytes(picture())
@@ -126,8 +126,8 @@ class Checks(unittest.TestCase):
 
     def test_variant_and_order(self):
         a, b = ({'gates': {'fresh': True}, 'errors': {}, 'checks': {'sample': k}} for k in (1, 2))
-        self.assertFalse(w.eligible({'scalar': a, 'rattlesuite': b}))
-        self.assertTrue(w.eligible({'scalar': a, 'rattlesuite': a}))
+        self.assertFalse(w.eligible({'rattle': a, 'rattlesuite': b}))
+        self.assertTrue(w.eligible({'rattle': a, 'rattlesuite': a}))
         names = list(w.NAMES)
         schedule = [w.order(names, i) for i in range(2 * len(names))]
         for column in zip(*schedule):

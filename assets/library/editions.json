@@ -1,0 +1,482 @@
+{
+  "pg11.txt": {
+    "title": "Alice's Adventures in Wonderland",
+    "author": "Carroll, Lewis, 1832-1898",
+    "sha256": "01b38ea4c710a84bc18d0bd41271a5a1a92b94e97b2812f4dece97d4a694725e"
+  },
+  "pg12.txt": {
+    "title": "Through the Looking-Glass",
+    "author": "Carroll, Lewis, 1832-1898",
+    "sha256": "e40a38f5da841f9fb6acc557355c447b7c2ccb56a208caf5fcf2b05081f14d42"
+  },
+  "pg55.txt": {
+    "title": "The Wonderful Wizard of Oz",
+    "author": "Baum, L. Frank (Lyman Frank), 1856-1919",
+    "sha256": "969bffab7740d4d8a0bac332d78bd0152ad4a40a2efc52f06c74a9bb6120be75"
+  },
+  "pg137.txt": {
+    "title": "Sara Crewe; Or, What Happened at Miss Minchin's Boarding School",
+    "author": "Burnett, Frances Hodgson, 1849-1924",
+    "sha256": "424f40d191808b08a3b033408981f1891165c2b097ec3b80a3451ec11ecd60c4"
+  },
+  "pg146.txt": {
+    "title": "A Little Princess Being the whole story of Sara Crewe now told for the first time",
+    "author": "Burnett, Frances Hodgson, 1849-1924",
+    "sha256": "004c4e47ab69973d8e8b164e950b9d77fd605a4ee8a42ce6a87fe42ab4c9fe21"
+  },
+  "pg170.txt": {
+    "title": "The Haunted Hotel: A Mystery of Modern Venice",
+    "author": "Collins, Wilkie, 1824-1889",
+    "sha256": "179880ac243bb81fae56b588dd90342c85008f87c237c188a39f3bc49b03806f"
+  },
+  "pg179.txt": {
+    "title": "The Europeans",
+    "author": "James, Henry, 1843-1916",
+    "sha256": "9b9f3136261099c612392b37b530b381d5f6de78805c55c7622ff95dbdb996b1"
+  },
+  "pg209.txt": {
+    "title": "The Turn of the Screw",
+    "author": "James, Henry, 1843-1916",
+    "sha256": "171afa184a54b6004194e02047f5d01cf216d8bc519ddfb671a1e41d80bbdf65"
+  },
+  "pg269.txt": {
+    "title": "Beasts and Super-Beasts",
+    "author": "Saki, 1870-1916",
+    "sha256": "058d0cda5a3c8449cbce06e0698048251881be4c6fc8d06fd0bc3a1bb8ec8587"
+  },
+  "pg271.txt": {
+    "title": "Black Beauty",
+    "author": "Sewell, Anna, 1820-1878",
+    "sha256": "493a70f2cd5580db12ba0bfee8d8fe74daa578f927c3db81afe285b31391d5a5"
+  },
+  "pg296.txt": {
+    "title": "The Cash Boy",
+    "author": "Alger, Horatio, Jr., 1832-1899",
+    "sha256": "804a414a05b92832cb5d1f82c9f795a11814f64e932e9c92ad78687d18befb51"
+  },
+  "pg299.txt": {
+    "title": "Tales from Two Hemispheres",
+    "author": "Boyesen, Hjalmar Hjorth, 1848-1895",
+    "sha256": "5894cb49c3199b96dae7552db9dfa802b85b12ae2fd5d65ab47f2c784e36bb45"
+  },
+  "pg329.txt": {
+    "title": "Island Nights' Entertainments",
+    "author": "Stevenson, Robert Louis, 1850-1894",
+    "sha256": "ab3fdedd09001050adc8cfd620e5d4a521b6d94a0fb1b26217241e87953ef6f9"
+  },
+  "pg332.txt": {
+    "title": "The Burial of the Guns",
+    "author": "Page, Thomas Nelson, 1853-1922",
+    "sha256": "1c219b21579085e8324f8a0cc6937ac3203055f2a043a64e697a16e2bdd56616"
+  },
+  "pg334.txt": {
+    "title": "Episodes in Van Bibber's Life",
+    "author": "Davis, Richard Harding, 1864-1916",
+    "sha256": "6b9641c83b785e951ddfff104fa337378aea09cb8147c77c0fe64bfa26f5bb72"
+  },
+  "pg343.txt": {
+    "title": "Fables",
+    "author": "Stevenson, Robert Louis, 1850-1894",
+    "sha256": "bc5d48539eeb768fdc08326c8775d94affe14c303bc1ea553861cca712c48a8a"
+  },
+  "pg358.txt": {
+    "title": "The Scarlet Car",
+    "author": "Davis, Richard Harding, 1864-1916",
+    "sha256": "f519982cca83dff17affae09bc92fdf506db802e9e7333d76a9a178830196098"
+  },
+  "pg396.txt": {
+    "title": "The Lady, or the Tiger?",
+    "author": "Stockton, Frank R., 1834-1902",
+    "sha256": "1a84538761d909b5d996a3e65fc94936fcaae0c4ece17c7ac2942e8e0c8bc570"
+  },
+  "pg399.txt": {
+    "title": "Cast Upon the Breakers",
+    "author": "Alger, Horatio, Jr., 1832-1899",
+    "sha256": "8a30e4578c84951edb67ceb68e967d83d74991c6619b4e8194c44acb8ebc7c12"
+  },
+  "pg407.txt": {
+    "title": "The Reporter Who Made Himself King",
+    "author": "Davis, Richard Harding, 1864-1916",
+    "sha256": "5a6e57c2ad3d45b36114d1db7fc90f90b07286bc711697cfc9a172bc6bb76546"
+  },
+  "pg410.txt": {
+    "title": "Hell Fer Sartain and Other Stories",
+    "author": "Fox, John, Jr., 1862-1919",
+    "sha256": "a6b6fc2b902438699961dc0f313eccdaa98b5f68c2e936141469226714742281"
+  },
+  "pg419.txt": {
+    "title": "The Magic of Oz",
+    "author": "Baum, L. Frank (Lyman Frank), 1856-1919",
+    "sha256": "3d094e5d7269cd33545b44e7258bdb53aab277929c30c4c0cadd259a1c680ab6"
+  },
+  "pg420.txt": {
+    "title": "Dorothy and the Wizard in Oz",
+    "author": "Baum, L. Frank (Lyman Frank), 1856-1919",
+    "sha256": "3772b95e863dfeed32e8cb79d07494314e9ce12da99ee0f16a6e455e04628ffe"
+  },
+  "pg436.txt": {
+    "title": "The Master Key An Electrical Fairy Tale Founded Upon the Mysteries of Electricity",
+    "author": "Baum, L. Frank (Lyman Frank), 1856-1919",
+    "sha256": "bb24c5f48c35b061fcb787f541b819dda9256f74916aa1fc7d5191503a7dd9e7"
+  },
+  "pg440.txt": {
+    "title": "Just David",
+    "author": "Porter, Eleanor H. (Eleanor Hodgman), 1868-1920",
+    "sha256": "7fb71c85eb1b52d95ed8dede2229bf5c29eb37b55e7a22227101f5ef8239f2be"
+  },
+  "pg459.txt": {
+    "title": "The White People",
+    "author": "Burnett, Frances Hodgson, 1849-1924",
+    "sha256": "f9138c2952760b927c61797ce26c8922f23fb858d9068fa414bd31fab3fa6803"
+  },
+  "pg462.txt": {
+    "title": "The Errand Boy; Or, How Phil Brent Won Success",
+    "author": "Alger, Horatio, Jr., 1832-1899",
+    "sha256": "6f9161a10343ebbc5fa95d305b017181a3eac0663c75156ff7487c141b33ad54"
+  },
+  "pg479.txt": {
+    "title": "Little Lord Fauntleroy",
+    "author": "Burnett, Frances Hodgson, 1849-1924",
+    "sha256": "c0cabbd64dfc4ea7db8ed67af06f9d66747118a2a7eeeafa08ef537671a2fcc7"
+  },
+  "pg484.txt": {
+    "title": "Poor and Proud; Or, The Fortunes of Katy Redburn: A Story for Young Folks",
+    "author": "Optic, Oliver, 1822-1897",
+    "sha256": "3d4609004237bad9d207266c571a96c72b0b81886c772a4f975a541e63d2d4d6"
+  },
+  "pg485.txt": {
+    "title": "The Road to Oz",
+    "author": "Baum, L. Frank (Lyman Frank), 1856-1919",
+    "sha256": "57e6340f9708dc70fd151cc721c6493d482de63a47c27372dfe71409f8614664"
+  },
+  "pg496.txt": {
+    "title": "The Little Lame Prince",
+    "author": "Craik, Dinah Maria Mulock, 1826-1887",
+    "sha256": "709c354dc6934a3a4509cdfae1bba47d4feb2597afe5c9c22c6fdb6013a561e3"
+  },
+  "pg517.txt": {
+    "title": "The Emerald City of Oz",
+    "author": "Baum, L. Frank (Lyman Frank), 1856-1919",
+    "sha256": "15b6a0bc1a994f4ddb72326ac2900c4441192b15dd2e44145f3b7728bdb8a25c"
+  },
+  "pg519.txt": {
+    "title": "A Kidnapped Santa Claus",
+    "author": "Baum, L. Frank (Lyman Frank), 1856-1919",
+    "sha256": "1f5a1e55c2f16c28d2c3ab9afbe858208e3899866edb216d986c9b4402f8f3de"
+  },
+  "pg520.txt": {
+    "title": "The Life and Adventures of Santa Claus",
+    "author": "Baum, L. Frank (Lyman Frank), 1856-1919",
+    "sha256": "8e33fdafbae73db5586e4bb6ec40a082a0b33b744aed99bbd79cafab9935f677"
+  },
+  "pg530.txt": {
+    "title": "Driven from Home; Or, Carl Crawford's Experience",
+    "author": "Alger, Horatio, Jr., 1832-1899",
+    "sha256": "40ae86fae5710dd9780288242a105fbb181893e56a7aae7fd2af30335367b787"
+  },
+  "pg644.txt": {
+    "title": "The Haunted Man and the Ghost's Bargain",
+    "author": "Dickens, Charles, 1812-1870",
+    "sha256": "e4b19736418521d7837bfc3f753814e686dd15690fe00c8dd8185c10d49456bd"
+  },
+  "pg645.txt": {
+    "title": "The Figure in the Carpet",
+    "author": "James, Henry, 1843-1916",
+    "sha256": "e7f196a7979b1eb43b392656e00fb95d679a51030b698192237ca7e29ebcd89d"
+  },
+  "pg659.txt": {
+    "title": "Paul the Peddler; Or, The Fortunes of a Young Street Merchant",
+    "author": "Alger, Horatio, Jr., 1832-1899",
+    "sha256": "6254fbe7b5c553fd5ce9aa90f6eafa33c014b5cfb23816164e288f34839e6faf"
+  },
+  "pg671.txt": {
+    "title": "Phil, the Fiddler",
+    "author": "Alger, Horatio, Jr., 1832-1899",
+    "sha256": "3cff73feaffdc19fda5a7a833ee34ecba396808d1fc5b56aa1cc857d6f671127"
+  },
+  "pg697.txt": {
+    "title": "The Light Princess",
+    "author": "MacDonald, George, 1824-1905",
+    "sha256": "f2c2e93ffed9b7762111d6f727a4ffef641eafbd7453347f475d34d610da8567"
+  },
+  "pg701.txt": {
+    "title": "The King of the Golden River",
+    "author": "Ruskin, John, 1819-1900",
+    "sha256": "b84fd10535034caf43198e0c00baadb59ddaa8cdacb921c490b0d2452d509a4c"
+  },
+  "pg705.txt": {
+    "title": "The Roadmender",
+    "author": "Fairless, Michael, 1869-1901",
+    "sha256": "d5b4748adfcbecde0062ea1e8a94c3c18b65d875b17f1a57db197fb59bfb46a2"
+  },
+  "pg706.txt": {
+    "title": "The Amateur Cracksman",
+    "author": "Hornung, E. W. (Ernest William), 1866-1921",
+    "sha256": "f5136312d3a26998aafb59a7117b4cef33ce99bcdc71e72236b55726b374b777"
+  },
+  "pg708.txt": {
+    "title": "The Princess and the Goblin",
+    "author": "MacDonald, George, 1824-1905",
+    "sha256": "43cc3c6340309250f6d06f634a6ae3b90e57bfc966065dee4d460fec5dd97f14"
+  },
+  "pg709.txt": {
+    "title": "The Princess and Curdie",
+    "author": "MacDonald, George, 1824-1905",
+    "sha256": "840a8d9c0e0ddc44d1407ca45785bea2d6e32b34f8803ee09585a73403d770f2"
+  },
+  "pg721.txt": {
+    "title": "The Birds' Christmas Carol",
+    "author": "Wiggin, Kate Douglas Smith, 1856-1923",
+    "sha256": "c601303a57c13d005af336add638eca14c0a7c9fa854f725ea78b4cabfbb2fa8"
+  },
+  "pg773.txt": {
+    "title": "Lord Arthur Savile's Crime; The Portrait of Mr. W.H., and Other Stories",
+    "author": "Wilde, Oscar, 1854-1900",
+    "sha256": "2e7c8646fed16661ba9e4133624d9b95af99f91bcf7ee6de9a2453d654d4c6a6"
+  },
+  "pg783.txt": {
+    "title": "The Lost City",
+    "author": "Badger, Jos. E. (Joseph Edward), 1848-1909",
+    "sha256": "73cb90d772bb4e76e749c285d972f5e5aa4d6545126426ad7f287e2364c0a17b"
+  },
+  "pg788.txt": {
+    "title": "The Red One",
+    "author": "London, Jack, 1876-1916",
+    "sha256": "8b9a500ca479127d2f3014fd7350c71c207dcf3834958a1a6a2e48a176c9a26d"
+  },
+  "pg804.txt": {
+    "title": "A Sentimental Journey Through France and Italy",
+    "author": "Sterne, Laurence, 1713-1768",
+    "sha256": "d5afa0205c2343a389f8b2454e2a8723f24335c783e834ef7cd93a55d0c19dcc"
+  },
+  "pg807.txt": {
+    "title": "Hunted Down: The Detective Stories of Charles Dickens",
+    "author": "Dickens, Charles, 1812-1870",
+    "sha256": "32eee4fcaf73b83e4cf5b522a6160119e35e99369635daa4d25389e80ca2c0cc"
+  },
+  "pg809.txt": {
+    "title": "Holiday Romance",
+    "author": "Dickens, Charles, 1812-1870",
+    "sha256": "50311a9ccebe1564caff44622266f8e2f74006f5f332819a0595849f23be1c0d"
+  },
+  "pg836.txt": {
+    "title": "The Phoenix and the Carpet",
+    "author": "Nesbit, E. (Edith), 1858-1924",
+    "sha256": "49549efc66e6ad418f4dedc3477be3e934e27821927aa9a7a4ca91f10367e1fb"
+  },
+  "pg873.txt": {
+    "title": "A House of Pomegranates",
+    "author": "Wilde, Oscar, 1854-1900",
+    "sha256": "204e4fa5353891f8aaea1247f1eb20b25910364522fa613ab6702f3df6512669"
+  },
+  "pg877.txt": {
+    "title": "Little Britain",
+    "author": "Irving, Washington, 1783-1859",
+    "sha256": "09288dce2e2e2db9cf2cdb739a858823c7380df680e67e8f04d4e9a76f1f9dcf"
+  },
+  "pg881.txt": {
+    "title": "Lemorne Versus Huell",
+    "author": "Stoddard, Elizabeth, 1823-1902",
+    "sha256": "1b66825a57eea965f7ffda2f9794ee25fef12e992d829958c83f1178bba6c7a1"
+  },
+  "pg897.txt": {
+    "title": "The Rose and the Ring",
+    "author": "Thackeray, William Makepeace, 1811-1863",
+    "sha256": "63f3b160de324d30d34ee6d6a8df1a88a5b70c8a5add9528960c55eb496a6f09"
+  },
+  "pg902.txt": {
+    "title": "The Happy Prince, and Other Tales",
+    "author": "Wilde, Oscar, 1854-1900",
+    "sha256": "77ae1b3c7be77aea82b1f935e531e53f4df43db572cbc14af39d6cd0d5ba50da"
+  },
+  "pg911.txt": {
+    "title": "Tales of the Fish Patrol",
+    "author": "London, Jack, 1876-1916",
+    "sha256": "b545ac633bb2d5c317cd0a03e484241c9a3adf364f5f98345e7b9aa178b6e6fa"
+  },
+  "pg924.txt": {
+    "title": "To Be Read at Dusk",
+    "author": "Dickens, Charles, 1812-1870",
+    "sha256": "6d5091fdac8e94988dd2c941f37a528a90861e95bb756f71f3e833b295bbade2"
+  },
+  "pg927.txt": {
+    "title": "The Lamplighter",
+    "author": "Dickens, Charles, 1812-1870",
+    "sha256": "51044e20756e7e5fdc542eecf7ca06e410d816292932dd4e8aae5ae445e13e60"
+  },
+  "pg928.txt": {
+    "title": "Alice's Adventures in Wonderland HTML Edition",
+    "author": "Carroll, Lewis, 1832-1898",
+    "sha256": "0d8471c29e1443ceb33c9cc1a71002f20c283bdad08fbb9916e61b3068d3175e"
+  },
+  "pg932.txt": {
+    "title": "The Fall of the House of Usher",
+    "author": "Poe, Edgar Allan, 1809-1849",
+    "sha256": "f1093719bbbc8115a95fd0ed8e51ee9ed5c67ad94abf3229a2a96f8ed0762bf9"
+  },
+  "pg936.txt": {
+    "title": "The Village Watch-Tower",
+    "author": "Wiggin, Kate Douglas Smith, 1856-1923",
+    "sha256": "43d0e2bd4b0b5cec0aa84a4c540089813ff1682691ea4dad72b1f70c63fd9f19"
+  },
+  "pg955.txt": {
+    "title": "The Patchwork Girl of Oz",
+    "author": "Baum, L. Frank (Lyman Frank), 1856-1919",
+    "sha256": "3afbd3ebb7b210cd6ac54943dc3b3f31a35a876fd10dbf0eb4891ff19b35937d"
+  },
+  "pg956.txt": {
+    "title": "Tik-Tok of Oz",
+    "author": "Baum, L. Frank (Lyman Frank), 1856-1919",
+    "sha256": "7c1fb05dd99b686ccb48b22af0ac4f7f630a692c2f5a332b56bdaf00d54931fe"
+  },
+  "pg957.txt": {
+    "title": "The Scarecrow of Oz",
+    "author": "Baum, L. Frank (Lyman Frank), 1856-1919",
+    "sha256": "b74fa592636311c6e4aaf39b220e9125d953a5c67830db4117ea42e5dcaf3d24"
+  },
+  "pg959.txt": {
+    "title": "The Lost Princess of Oz",
+    "author": "Baum, L. Frank (Lyman Frank), 1856-1919",
+    "sha256": "8ab421d6a150f40cf4d3f27ae0a3f008ad6ec067a211ef6b7606ab7a66ff9637"
+  },
+  "pg970.txt": {
+    "title": "Uncle Josh's Punkin Centre Stories",
+    "author": "Stewart, Cal, 1856-1919",
+    "sha256": "97466f09d7c69f6c5f9d8f878ea74afd811e7a036bba679a8dd721ad436dbfdf"
+  },
+  "pg1018.txt": {
+    "title": "The Water-Babies",
+    "author": "Kingsley, Charles, 1819-1875",
+    "sha256": "595b585430b6cd5af134b25264646a3a68b875c12c9fef948768db5d5927d002"
+  },
+  "pg1029.txt": {
+    "title": "The Night-Born",
+    "author": "London, Jack, 1876-1916",
+    "sha256": "2646d6b1f6c5735654a9577bcdbfefb3cc80472ea60fcfb00dbf06e970207d33"
+  },
+  "pg1053.txt": {
+    "title": "Within the Tides: Tales",
+    "author": "Conrad, Joseph, 1857-1924",
+    "sha256": "6ed20872cfa51c41e4ef5c6f9536272e61b9061716d766a1770797e0322f9e8b"
+  },
+  "pg1089.txt": {
+    "title": "Moon-Face, and Other Stories",
+    "author": "London, Jack, 1876-1916",
+    "sha256": "cd4923c02fc199ed4c5529078890fc7d7fd55f3e7b391d8bd33a76d02249ca3d"
+  },
+  "pg1096.txt": {
+    "title": "The Faith of Men",
+    "author": "London, Jack, 1876-1916",
+    "sha256": "a07795f977b936ec8e42f2f4898acf72f2b29488a5029d2dfe97c7c2e2f6f9aa"
+  },
+  "pg1190.txt": {
+    "title": "The Jolly Corner",
+    "author": "James, Henry, 1843-1916",
+    "sha256": "17b56b7c52ea3ad0517f7ca887aa9d25eed745777d22cfd828639c7024213ebe"
+  },
+  "pg1208.txt": {
+    "title": "South Sea Tales",
+    "author": "London, Jack, 1876-1916",
+    "sha256": "2963bebeafe7bd9e93b41e6e42bbadc2005fed0d189ac5f99e0b0c7d361452b4"
+  },
+  "pg1210.txt": {
+    "title": "Kwaidan: Stories and Studies of Strange Things",
+    "author": "Hearn, Lafcadio, 1850-1904",
+    "sha256": "7a65d208d24f0cae80afb1b8ae2787df7f40b331d6d28f4c3eb5166a70928fb2"
+  },
+  "pg1213.txt": {
+    "title": "The Man That Corrupted Hadleyburg",
+    "author": "Twain, Mark, 1835-1910",
+    "sha256": "7527523ac2dfd6bc64031e483ff4e885962b738e31b07b4747b257973b16275e"
+  },
+  "pg1231.txt": {
+    "title": "On the Track",
+    "author": "Lawson, Henry, 1867-1922",
+    "sha256": "82128f404cf221ea582ab811de0b9206ed1921297864fcb18d2a14cbc6c99744"
+  },
+  "pg1289.txt": {
+    "title": "Three Ghost Stories",
+    "author": "Dickens, Charles, 1812-1870",
+    "sha256": "7aa57a53986b2fd23b3d446ed862a2211db1575ed1f1a49a4f574dc2bbe18c3a"
+  },
+  "pg1296.txt": {
+    "title": "The Provost",
+    "author": "Galt, John, 1779-1839",
+    "sha256": "fbb6158580b9733b8c71f714d6a58e72a210f1ecc9c641b99ecc6c2684b281df"
+  },
+  "pg1313.txt": {
+    "title": "Over the Sliprails",
+    "author": "Lawson, Henry, 1867-1922",
+    "sha256": "21bd880770e5ab52ab02e8a839bda8e067b55e30aa54073c4dbad55e880d12fe"
+  },
+  "pg1375.txt": {
+    "title": "New Chronicles of Rebecca",
+    "author": "Wiggin, Kate Douglas Smith, 1856-1923",
+    "sha256": "f932b976b6d215b30ecce349ecfc9f7a772296d16a3d94943ec9983c90c117a6"
+  },
+  "pg1415.txt": {
+    "title": "Doctor Marigold",
+    "author": "Dickens, Charles, 1812-1870",
+    "sha256": "86dcabb47b57cd52bca32304069cfb3e9582848d40b488e70d43229d207fb615"
+  },
+  "pg1429.txt": {
+    "title": "The Garden Party, and Other Stories",
+    "author": "Mansfield, Katherine, 1888-1923",
+    "sha256": "ca75eaf21b4448f4e59b0703eaf433e6726db4aca083ea49accf40dd024b9d79"
+  },
+  "pg1450.txt": {
+    "title": "Pollyanna",
+    "author": "Porter, Eleanor H. (Eleanor Hodgman), 1868-1920",
+    "sha256": "42bfc5e66449980eb1e109c74a5b02c4ea417fb285afd5fd74d17e403f189a42"
+  },
+  "pg1458.txt": {
+    "title": "Dream Life and Real Life: A Little African Story",
+    "author": "Schreiner, Olive, 1855-1920",
+    "sha256": "4f061cdd25568b7cba5ce0caccd814daa49489eee2154f70b9a9c5bfde9efc97"
+  },
+  "pg1467.txt": {
+    "title": "Some Christmas Stories",
+    "author": "Dickens, Charles, 1812-1870",
+    "sha256": "07aa52e643a11c45ba8e229bddc948e679f9d1bb5d626fea8c69703431f28413"
+  },
+  "pg1477.txt": {
+    "title": "The Toys of Peace, and Other Papers",
+    "author": "Saki, 1870-1916",
+    "sha256": "06ffef218f648c669deffea8c9c1af037d5865ee64973070d178bb6fcf52103f"
+  },
+  "pg1573.txt": {
+    "title": "Frank's Campaign; Or, The Farm and the Camp",
+    "author": "Alger, Horatio, Jr., 1832-1899",
+    "sha256": "547e2d688826652af79673b970fa680a5c493bf7053cfa06eaa78f4d427dcbae"
+  },
+  "pg1583.txt": {
+    "title": "Options",
+    "author": "Henry, O., 1862-1910",
+    "sha256": "188fbfc14de68f5ae886955318660bb2e8af51a44b8571960a10d4fd9d86cdda"
+  },
+  "pg1597.txt": {
+    "title": "Andersen's Fairy Tales",
+    "author": "Andersen, H. C. (Hans Christian), 1805-1875",
+    "sha256": "f886b6c92c0c7884cb64059d84363f10977cfb12d0bc0b120c2207ce2f57b2f2"
+  },
+  "pg1620.txt": {
+    "title": "The Lion and the Unicorn",
+    "author": "Davis, Richard Harding, 1864-1916",
+    "sha256": "80e00887320f3332f334d7625d7978b788a2a0aa00867a41dc5aa8568391a351"
+  },
+  "pg1621.txt": {
+    "title": "Miss or Mrs.?",
+    "author": "Collins, Wilkie, 1824-1889",
+    "sha256": "2bd4dff611a6468d48cc8effa34aa371939eeffe82ac4a2be1a7f528ae338b79"
+  },
+  "pg1628.txt": {
+    "title": "My Lady's Money",
+    "author": "Collins, Wilkie, 1824-1889",
+    "sha256": "0e739850c6d99bd40a2fd3bc1733bf263c84f65d8e2c27d47cdcbce77b3fda63"
+  },
+  "pg1655.txt": {
+    "title": "The God of His Fathers: Tales of the Klondyke",
+    "author": "London, Jack, 1876-1916",
+    "sha256": "775e49baa07e0ce3166c7220e29e9bb6564fb6de28750a67429dfce36e184a8a"
+  }
+}

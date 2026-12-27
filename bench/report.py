@@ -4,11 +4,8 @@ import argparse
 import json
 from statistics import median, quantiles
 
-PAIRS = [('rust', 'frankensearch'), ('frankensearch', 'frankensuite'),
-         ('rust', 'frankensuite'), ('rust', 'rsuite'), ('rsuite', 'rsuite-shelf'),
-         ('rust', 'rsuite-shelf'), ('blood', 'bsuite'), ('bsuite', 'next'),
-         ('frankensuite', 'rsuite-shelf'), ('assembly', 'asuite'), ('asuite', 'next'),
-         ('rattle', 'rattlesuite'), ('scalar', 'rattlesuite')]
+PAIRS = [('rust', 'frankensuite'), ('rust', 'rsuite'), ('frankensuite', 'rsuite'),
+         ('blood', 'bsuite'), ('assembly', 'asuite'), ('rattle', 'rattlesuite')]
 LATENCY = {'First text': 'fresh_opening_ms', 'Text + PNG': 'fresh_prose_png_ms',
            'Cached text': 'warm_opening_ms', 'Page': 'warm_page_ms', 'Find': 'warm_find_ms',
            'Inspect': 'inspect_new_exit_ms'}
@@ -90,15 +87,23 @@ def merge(first, second):
 def report(run):
     n, stats, trials = calculate(run)
     print(f'# Leafline results\n\n{n} measured rounds per build. Times are medians in milliseconds. Lower is faster.\n')
-    for title, columns in [('EPUB with illustrated cover', LATENCY),
-                           ('Generated TXT, two different queries in one session', TEXT)]:
+    def plates(book):
+        return {name: book + '_' + key + '_ms' for name, key in
+                [('Cover', 'open'), ('First picture', 'page2'), ('Second picture', 'page3'),
+                 ('Enlarge', 'enlarge'), ('CPU', 'cpu')]}
+    for title, columns in [('The Wind in the Willows', LATENCY),
+                           ('Moby-Dick', TEXT),
+                           ('The Tale of Peter Rabbit', plates('peter-rabbit')),
+                           ('The Jungle Book', plates('jungle-book')),
+                           ('Returning to a book', {'Bookmark': 'navigation_bookmark_ms',
+                             'Save note': 'navigation_note_ms', 'Reopen': 'resume_reopen_ms',
+                             'Read notes': 'resume_notes_ms'})]:
         print(f'## {title}\n')
         table(['Build', *columns],
               ([k, *(f'{v[m]:.3f}' for m in columns.values())] for k, v in stats.items()))
     if run.get('block') == 'combined':
         print('## First text and thumbnail ready, by block\n')
-        print('Both blocks ran on the same CPU. Many times fell in the second block. '
-              'Use the paired changes below when comparing builds.\n')
+        print('The second block reverses the build order of the first.\n')
         def halves(v):
             times = [trial['fresh_prose_png_ms'] for trial in v]
             return [f'{median(half):.3f}' for half in (times[:n//2], times[n//2:])]
@@ -111,12 +116,19 @@ def report(run):
           [k, f'{run["bytes"][k]/2**20:.3f}', f'{v["warm_shared_bytes"]/2**20:.3f}',
            *(f'{v[m]/1024:.2f}' for m in ['warm_idle_rss_kib','warm_idle_pss_kib','warm_results_rss_kib']),
            f'{v["fresh_cpu_ms"]:.2f}', f'{v["warm_cpu_ms"]:.2f}'] for k, v in stats.items()))
+    print('## Memory while viewing the enlarged image (MiB)\n')
+    table(['Build', 'Rabbit RSS', 'Rabbit PSS', 'Jungle RSS', 'Jungle PSS'],
+          ([k, *(f'{v[b + "_preview_" + m + "_kib"]/1024:.2f}'
+                 for b in ('peter-rabbit', 'jungle-book') for m in ('rss', 'pss'))]
+           for k, v in stats.items()))
     print('## Within-round changes\n')
     print('Each row compares the second build with the first. Negative changes favor the second build. '
           'The ranges show the middle half of paired percentage changes. '
           'Wins count strictly lower values.\n')
     metrics = {**LATENCY, **{'TXT ' + key: TEXT[key] for key in ('Find 1', 'Find 2')},
-               'Idle PSS': 'warm_idle_pss_kib'}
+               'Rabbit JPEG': 'peter-rabbit_page2_ms', 'Rabbit PNG': 'peter-rabbit_page3_ms',
+               'Jungle JPEG': 'jungle-book_page3_ms', 'Jungle preview': 'jungle-book_enlarge_ms',
+               'Reopen': 'resume_reopen_ms', 'Idle PSS': 'warm_idle_pss_kib'}
     rows = []
     for left, right in PAIRS:
         if left not in trials or right not in trials:

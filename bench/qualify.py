@@ -35,8 +35,28 @@ def inputs(args, parser):
         ref = ref.resolve(strict=True)
         if ref.name != 'covers.png' or not ref.is_file() or digest(ref) != REFERENCE_HASH:
             parser.error('expected assets/covers.png')
-        files[f'/bundle/assets/{BOOK}'] = book
+        files[f'/books/{BOOK}'] = book
         files['/reference.png'] = ref
+        from pictures import BOOKS
+        from large import NAME, SHA256
+        text = book.with_name(NAME)
+        if digest(text) != SHA256:
+            parser.error(f'unexpected {NAME}')
+        files[f'/books/{NAME}'] = text
+        for label, (checksum, _) in BOOKS.items():
+            illustrated = book.with_name(label + '.epub')
+            if digest(illustrated) != checksum:
+                parser.error(f'unexpected {illustrated.name}')
+            files[f'/books/{illustrated.name}'] = illustrated
+        if args.library:
+            directory = book.parent / 'library'
+            catalogue = json.loads((directory / 'editions.json').read_bytes())
+            if len(catalogue) != 96:
+                parser.error('expected 96 companion titles')
+            for name, meta in catalogue.items():
+                if Path(name).name != name or not name.endswith('.txt') or digest(directory/name) != meta['sha256']:
+                    parser.error(f'unexpected companion title {name}')
+                files[f'/books/library/{name}'] = directory / name
     elif args.reference or not args.self_test:
         parser.error('--book is required')
     apps = {}
@@ -75,6 +95,7 @@ def main():
                    help='optional paired trials after gates pass; default qualification only')
     p.add_argument('--self-test', action='store_true', help='synthetic tests only, no readers')
     p.add_argument('--extended', action='store_true', help='add multi-book compatibility checks')
+    p.add_argument('--library', action='store_true', help='import and search 100 books')
     p.add_argument('--block', choices=['forward', 'reverse'])
     args = p.parse_args()
     if not 0 <= args.rounds <= 100:
@@ -96,7 +117,7 @@ def main():
         print(json.dumps({'eligible': False, 'error': 'byte-identical reader executables',
                           'sha256': apps}, indent=2))
         return 1
-    for name in ['qualify.py', 'builds.py', 'isolate.py', 'worker.py', 'driver.py', 'corpus.py', 'large.py'] + (
+    for name in ['qualify.py', 'builds.py', 'isolate.py', 'worker.py', 'driver.py', 'corpus.py', 'library.py', 'large.py', 'pictures.py'] + (
             ['selftest.py'] if args.self_test else []):
         files['/checks/' + name] = ROOT / name
     cmd = ['/usr/bin/bwrap', '--unshare-user', '--unshare-pid', '--unshare-ipc',
@@ -108,7 +129,7 @@ def main():
     for dest, src in files.items():
         cmd.extend(['--ro-bind', str(src), dest])
     cmd.extend(['--chdir', '/tmp/.work', '/usr/bin/python3', '-IBS', '/checks/worker.py',
-                json.dumps(apps), str(args.rounds), str(int(args.extended)), args.block or 'full'])
+                json.dumps(apps), str(args.rounds), str(int(args.extended)), args.block or 'full', str(int(args.library))])
     env = dict(HOME='/tmp/.work', TMPDIR='/tmp/.work', LC_ALL='C.UTF-8', TZ='UTC', PATH='/usr/bin')
     return subprocess.run(cmd, stdin=subprocess.DEVNULL, env=env).returncode
 

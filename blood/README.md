@@ -6,7 +6,7 @@ Run `./leafline try bsuite` from the repository root. The first build downloads 
 
 | Build | What changes |
 | --- | --- |
-| `blood` | Original reader |
-| `bsuite` | Same reader with faster XHTML scanning, literal search and image reuse |
+| `blood` | General Blood packages with the shared reader optimizations |
+| `bsuite` | Same reader with specialized XHTML scanning, literal search and cover decoding |
 
-The build applies [reader](bsuite/reader.patch) and [EPUB](bsuite/epub.patch) changes in a temporary copy. The original stays intact.
+The build applies [reader](bsuite/reader.patch) and [EPUB](bsuite/epub.patch) changes in a temporary copy. Both builds reuse visible illustrations when enlarged. Both cap retained full-size images at 1,048,576 pixels across the visible page.

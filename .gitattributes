@@ -1,0 +1,2 @@
+assets/moby-dick.txt -text -diff
+assets/library/*.txt -text -diff

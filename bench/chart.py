@@ -11,7 +11,7 @@ from ranking import LABELS, ranking
 rounds, rows = ranking(ROOT / "results/run.json")
 colors = {"Assembly": "#146655", "Blood": "#b13848", "Rust": "#b74717", "Rattle": "#365ba1"}
 ink, gray, paper = "#182622", "#50605b", "#fbf9f2"
-svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1480">',
+svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1192">',
        f'<rect width="100%" height="100%" fill="{paper}"/>']
 
 
@@ -29,8 +29,8 @@ svg.append('<g transform="translate(74 56)" fill="#146655">'
            '<path d="M0 0Q18 0 28 9V47Q17 39 0 39ZM60 0Q42 0 32 9V47Q43 39 60 39Z"/></g>')
 text(154, 94, "Leafline Lab", 42, 700)
 text(1528, 91, f"{rounds} rounds per build   /   Linux x86-64", 31, 500, gray, True)
-text(69, 205, "One ebook reader, four languages", 86, 750)
-text(74, 267, "Open a book, turn a page, find a word and search a text file twice.", 40)
+text(69, 205, "Nine ways to build an ebook reader", 78, 750)
+text(74, 267, "Four real books. Open, turn pages, search and enlarge illustrations.", 40)
 rule(312, 3, ink)
 text(72, 370, "#", 29, 600, gray)
 text(151, 370, "Language", 31, 600, gray)
@@ -48,9 +48,9 @@ for i, (total, name, *_tasks) in enumerate(rows):
     text(395, y+48, variant, 35, 500)
     svg.append(f'<rect x="775" y="{y+19}" width="{scale*total:.2f}" height="34" rx="3" fill="{color}"/>')
     text(1528, y+49, f"{total:.1f}", 38, 650, ink, True)
-rule(1334, 3, ink)
-text(72, 1417, "Shorter is faster", 35, 600)
-text(1528, 1417, "github.com/odcpw/leafline-lab", 35, 600, "#146655", True)
+rule(1046, 3, ink)
+text(72, 1129, "Shorter is faster", 35, 600)
+text(1528, 1129, "github.com/odcpw/leafline-lab", 35, 600, "#146655", True)
 svg.append("</svg>")
 subprocess.run(["rsvg-convert", "-o", ROOT / "assets/reading-times.png"],
                input="".join(svg).encode(), check=True)

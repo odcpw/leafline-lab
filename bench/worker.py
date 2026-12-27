@@ -132,7 +132,7 @@ def state(env, label):
     library = 'library.db' if DATA_DIR[label] in ('febookreader','aebookreader') else None
     if DATA_DIR[label] == 'bebookreader':
         library = 'library.json'
-    if label == 'rsuite-shelf':
+    if label == 'rsuite':
         library = 'library.rsu'
     require(files and (not library or library in files), 'missing private library file')
     return {'percent': percent, 'files_sha256': files}
@@ -196,7 +196,15 @@ def trial(label, command, ref, verify=True, run_large=True):
                 large.run(command, env, raw, checks.setdefault('large', {}), metrics['large'])
             except Exception as exc:
                 errors['large'] = f'{type(exc).__name__}: {exc}'
-    if verify:
+        import pictures
+        for book in pictures.BOOKS:
+            metrics[book] = {}
+            try:
+                pictures.exercise(command, raw, book, result.setdefault('illustrations', {}).setdefault(book, {}),
+                                  metrics[book])
+            except Exception as exc:
+                errors[book] = f'{type(exc).__name__}: {exc}'
+    if verify or run_large:
         with profile() as env:
             run(env, 'navigation', NAV)
             if 'navigation' not in errors:
@@ -214,7 +222,9 @@ def trial(label, command, ref, verify=True, run_large=True):
     }
     if 'large' in metrics:
         result['gates']['large'] = passed('large')
-    if verify:
+        for book in pictures.BOOKS:
+            result['gates'][book] = book not in errors
+    if verify or run_large:
         result['gates']['navigation_state'] = passed('navigation', 'resume')
     return result, {f'{name}_{k}': v for name, values in metrics.items() for k, v in values.items()}
 
@@ -229,17 +239,16 @@ def parity(records):
     # Within Rattle require wire, state and PNG identity for the matched builds.
     # Other implementations use independent renderers, databases and codecs.
     tests = {}
-    for x, y in [('scalar', 'rattlesuite'), ('rust', 'rsuite'), ('rsuite', 'rsuite-shelf'), ('rust', 'frankensearch'),
-                 ('frankensearch', 'frankensuite'), ('blood', 'bsuite'), ('assembly', 'asuite'),
-                 ('assembly', 'next'), ('rattle', 'rattlesuite')]:
+    for x, y in [('rust', 'rsuite'), ('rust', 'frankensuite'), ('blood', 'bsuite'),
+                 ('assembly', 'asuite'), ('rattle', 'rattlesuite')]:
         if x not in records or y not in records:
             continue
         a, b = (records[k]['checks'] for k in (x, y))
         for key in sorted(a.keys() | b.keys()):
             check = f'{x}/{y}/{key}'
-            if key not in a or key not in b:
+            if key not in a or key not in b or any(key in records[r]['errors'] for r in (x, y)):
                 tests[check] = False
-            elif x == 'scalar':
+            elif x == 'rattle':
                 tests[check] = a[key] == b[key]
             elif key == 'large':
                 tests[check] = (a[key]['stages'].keys() == b[key]['stages'].keys())
@@ -247,10 +256,17 @@ def parity(records):
                 def content(row):
                     return {k: v for k, v in row['metadata'].items() if k != 'cover_path'}
                 tests[check] = (content(a[key]) == content(b[key]) and
-                                (x in ('assembly', 'frankensearch') or
+                                (x == 'assembly' or y == 'frankensuite' or
                                  a[key]['png']['rgb_sha256'] == b[key]['png']['rgb_sha256']))
             else:
                 tests[check] = a[key]['state']['percent'] == b[key]['state']['percent']
+        if 'illustrations' in records[x] or 'illustrations' in records[y]:
+            def arts(name):
+                frames = records[name].get('illustrations', {})
+                return {(book, stage): (data['size'], data['cells'],
+                        data['rgb_sha256'] if x in ('blood', 'rattle') else None)
+                        for book, pages in frames.items() for stage, data in pages.items()}
+            tests[f'{x}/{y}/illustrations'] = bool(arts(x)) and arts(x) == arts(y)
     # Check the same exported user position even across implementations.
     for key in ('fresh', 'warm', 'navigation', 'resume'):
         if any(key in r['checks'] for r in records.values()):
@@ -307,7 +323,8 @@ def main():
     require(len(set(apps.values())) == len(names), 'byte-identical executables')
     for name, command in commands.items():
         require(name in NAMES and digest(command[0]) == apps[name], 'reader changed')
-    output = dict(schema=2, affinity=sorted(os.sched_getaffinity(0)), labels='user-supplied, not proof of build provenance',
+    import pictures
+    output = dict(schema=3, picture_sha256={k: v[0] for k,v in pictures.BOOKS.items()}, affinity=sorted(os.sched_getaffinity(0)), labels='user-supplied, not proof of build provenance',
                   book_sha256=BOOK_HASH, reference_sha256=REFERENCE_HASH,
                   harness_sha256={p.name: digest(p) for p in sorted(Path('/checks').glob('*.py'))},
                   sha256=apps, bytes={name: cmd[0].stat().st_size for name, cmd in commands.items()},
@@ -317,9 +334,10 @@ def main():
     records = output['qualification'] = {}
     for name in names:
         records[name], _ = trial(name, commands[name], ref)
-    from large import book
-    output['generated_txt_sha256'] = sha(book())
-    output['generated_txt_bytes'] = len(book())
+    from large import NAME
+    text = EPUB.with_name(NAME)
+    output['txt_sha256'] = digest(text)
+    output['txt_bytes'] = text.stat().st_size
     output['extended'] = bool(int(sys.argv[3]))
     output['block'] = sys.argv[4]
     from corpus import exercise
@@ -329,6 +347,19 @@ def main():
         record['corpus'] = extra
         record['gates']['corpus'] = not errors
         record['errors'].update(errors)
+    if int(sys.argv[5]):
+        from library import exercise as library_trial
+        output['library_sha256'] = {p.name: digest(p) for p in sorted(EPUB.parent.glob('library/*.txt'))}
+        for name in names:
+            record = records[name]
+            try:
+                entry = library_trial(commands[name], name in RATTLE, DATA_DIR[name])
+                require(entry['books'] == 100, 'expected 100 books')
+                record['library'] = entry
+                record['gates']['library'] = True
+            except Exception as exc:
+                record['errors']['library'] = str(exc)
+                record['gates']['library'] = False
     output['variant_parity'] = parity(records)
     passed = eligible(records)
     if rounds and passed:

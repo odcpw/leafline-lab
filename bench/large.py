@@ -1,27 +1,15 @@
-"""A second workload without cover art. Generate before starting the reader."""
-from pathlib import Path
-
-PARAGRAPHS = 8192
-STEPS = [('first', b'', b'Northbound train'), ('open_find', b'/', b'Find in book'),
-         ('query', b'\x1b[200~weathercock\x1b[201~', b'silver finial'),
-         ('jump', b'\r', b'Very last platform'),
+"""Two searches and jumps through the complete UTF-8 Moby-Dick."""
+NAME = 'moby-dick.txt'
+SHA256 = 'b5e88b71a1cda068e9ab1d94344c9d932338ba6da1a66def97a1aecd9cfcc87d'
+STEPS = [('first', b'', b'Project Gutenberg eBook'), ('open_find', b'/', b'Find in book'),
+         ('query', b'\x1b[200~dirgelike\x1b[201~', b'unharming sharks'),
+         ('jump', b'\r', b'padlocks on their mouths'),
          ('second_find', b'/', b'Find in book'),
-         ('second_query', b'\x1b[200~seaglass\x1b[201~', b'blue marble'),
-         ('second_jump', b'\r', b'Midpoint station')]
-
-
-def book():
-    text = '\n\n'.join(
-        f'Northbound train {i:04}. The station clock strikes noon. '
-        'A passenger steps down and walks beside the river.'
-        if i != PARAGRAPHS // 2 else 'Midpoint station. A seaglass bead and a blue marble.'
-        for i in range(PARAGRAPHS))
-    return (text + '\n\nVery last platform. The Weathercock has a silver finial.').encode()
+         ('second_query', b'\x1b[200~Sagittarius\x1b[201~', b'or the Archer'),
+         ('second_jump', b'\r', b'Capricornus')]
 
 
 def run(command, env, raw, case, metrics):
-    from driver import interactive, require
-    path = Path(env['HOME']) / 'Railway.txt'
-    path.write_bytes(book())
-    interactive(command, env, raw, STEPS, case, metrics, book=path)
+    from driver import EPUB, interactive, require
+    interactive(command, env, raw, STEPS, case, metrics, book=EPUB.with_name(NAME))
     require(len(case['stages']) == len(STEPS), 'missing large TXT stage')

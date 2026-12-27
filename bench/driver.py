@@ -17,7 +17,9 @@ import tty
 
 from qualify import BOOK
 
-EPUB = Path('/bundle/assets') / BOOK
+# Keep the books separate from the binary-relative sample path. Some readers
+# deliberately open the user’s Downloads folder when browsing from a sample.
+EPUB = Path('/books') / BOOK
 ROWS, COLS = 37, 124
 TIMEOUT = 10
 MOLE = b'The Mole had been working'
@@ -36,7 +38,7 @@ NAV = [OPEN, ('chapter2', b']', ROAD), ('back', b'[', MOLE), ('chapter2_again', 
        ('note', b'\x1b[200~' + NOTE + b'\x1b[201~\r', b'Note saved')]
 RESUME = [('reopen', b'', ROAD), ('remove', b'b', b'Bookmark removed'), ('notes', b'H', NOTE)]
 CSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
-STRINGS = re.compile(rb'\x1b[]P_^].*?(?:\x1b\\|\x07)', re.S)
+STRINGS = re.compile(rb'\x1b[]P_^].*?(?:\x1b\\|\x07|\Z)', re.S)
 
 
 def require(condition, message):
@@ -170,9 +172,9 @@ def paint(fd, stage, marker, start, ready=None, idle=False, opening=False):
         for query in list(replies):
             if query in data:
                 os.write(fd, replies.pop(query))
-        if marker and not hit and (marker in data or (
-                not select.select([fd], [], [], 0)[0] and marker in visible(data))):
-            hit = last
+        if marker and not hit and (marker in data or not select.select([fd], [], [], 0)[0]):
+            if marker in visible(data):
+                hit = last
     raise ValueError(f'{stage}: excessive PTY output')
 
 
@@ -213,7 +215,8 @@ def validate(stage, marker, data):
         require(MOLE not in text, 'reader reopened chapter I, not saved chapter II')
 
 
-def interactive(command, env, raw, steps, result, metrics, ready=None, sample_ram=False, book=EPUB):
+def interactive(command, env, raw, steps, result, metrics, ready=None, sample_ram=False, book=EPUB,
+                after_watch=None):
     master, slave = os.openpty()
     proc = None
     wire = hashlib.sha256()
@@ -240,6 +243,8 @@ def interactive(command, env, raw, steps, result, metrics, ready=None, sample_ra
                                         idle=not keys and steps is WARM, opening=not keys)
                 validate(stage, marker, data)
                 metrics[stage + '_ms'] = (hit - begin) / 1e6
+                if stage == 'watch' and after_watch:
+                    metrics['import_ms'] = after_watch(master, begin)
                 if seen:
                     metrics['prose_png_ms'] = (max(hit, seen) - start) / 1e6
                 if not keys:

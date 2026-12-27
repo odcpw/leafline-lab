@@ -39,7 +39,8 @@ def measure_build(name, dest, jobs):
     binary = dest / READERS[name]
     language, app = binary.relative_to(dest).parts[:2]
     source = ROOT / language
-    shutil.copytree(ROOT / 'assets', dest / 'assets')
+    (dest / 'assets').mkdir()
+    shutil.copy2(ROOT / 'assets/the-wind-in-the-willows.epub', dest / 'assets')
     dest = dest / language
     arm = binary.name
     env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_BUILD_JOBS=str(jobs),
@@ -90,10 +91,8 @@ def measure_build(name, dest, jobs):
         for data, log in [(full, full_log), (changed, edit_log)]:
             data['crates_rebuilt'] = sorted(re.findall(r'Compiling ([\w-]+) v', log))
         wanted = ['f-suite-ui', 'febookreader']
-        if arm.startswith('rsuite'):
-            wanted.append('rsuite')
-        if arm == 'rsuite-shelf':
-            wanted.append('rsuite-shelf')
+        if arm == 'rsuite':
+            wanted.extend(['rsuite', 'rsuite-shelf'])
         if full['crates_rebuilt'] != wanted or changed['crates_rebuilt'] != ['febookreader']:
             sys.exit(full_log + edit_log)
     return dict(project=full, edit=changed)
