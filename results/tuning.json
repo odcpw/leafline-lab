@@ -206,5 +206,306 @@
         ]
       }
     }
+  },
+  "frankensuite": {
+    "experiment": "FrankenSuite before and after tuning. Separate from the nine-reader ranking. Before is lab-2. After uses the same binary as the lab-3 reading trials. Alternating first reader, one warmup, eight measured pairs, same four books and CPU as the ranking.",
+    "sha256": {
+      "before": "e7bfe79f9b2aa5572bbecb104eb18456fd3cf90ec6d3c93d9382ea4d6e22d557",
+      "after": "c2ef192a255a34df2c642540988ea0dc5f27f2ad8555438f99966a0f76031370"
+    },
+    "first_in_pair": [
+      "before",
+      "after",
+      "before",
+      "after",
+      "before",
+      "after",
+      "before",
+      "after"
+    ],
+    "tasks": [
+      "Open",
+      "Find",
+      "Text",
+      "Rabbit",
+      "Jungle"
+    ],
+    "task_times_ms": {
+      "before": [
+        [
+          150.026239,
+          35.57425,
+          47.894913,
+          290.073477,
+          637.8630390000001
+        ],
+        [
+          168.29338,
+          40.986375,
+          55.360871,
+          305.483477,
+          588.867281
+        ],
+        [
+          124.156175,
+          31.297184,
+          43.580906999999996,
+          284.311738,
+          426.835738
+        ],
+        [
+          212.451749,
+          53.386873,
+          69.87374799999999,
+          340.846382,
+          662.088052
+        ],
+        [
+          156.464567,
+          37.683416,
+          52.094721,
+          306.103375,
+          582.533379
+        ],
+        [
+          192.195076,
+          45.394940999999996,
+          63.573268999999996,
+          333.528148,
+          660.974463
+        ],
+        [
+          173.516482,
+          39.993307,
+          59.354121000000006,
+          322.094855,
+          634.428866
+        ],
+        [
+          283.134913,
+          66.127476,
+          86.930297,
+          378.14429,
+          756.111727
+        ]
+      ],
+      "after": [
+        [
+          168.371089,
+          35.055345,
+          45.875409999999995,
+          101.359669,
+          311.917173
+        ],
+        [
+          175.236915,
+          37.693833000000005,
+          53.451254999999996,
+          114.693191,
+          319.5893
+        ],
+        [
+          172.834074,
+          35.918149,
+          50.869186,
+          106.505999,
+          213.705283
+        ],
+        [
+          275.738284,
+          62.763488,
+          79.346608,
+          157.896489,
+          448.450865
+        ],
+        [
+          180.452051,
+          40.359561,
+          56.602298,
+          122.255199,
+          350.079883
+        ],
+        [
+          100.173173,
+          42.285089,
+          53.555192000000005,
+          91.28568100000001,
+          404.855707
+        ],
+        [
+          182.084601,
+          34.499361,
+          61.190227,
+          131.208285,
+          377.946026
+        ],
+        [
+          199.286502,
+          45.618397,
+          52.776959,
+          119.655803,
+          338.541413
+        ]
+      ]
+    },
+    "verified_rgb_sha256": {
+      "peter-rabbit open": "149f7172750385df153655b66a56ab15a7571e70140eb575dfb7b2988e7bfad1",
+      "peter-rabbit page2": "7e9cf6e657dcb87d716081ba0a8571eca0ab6c5bb722de98e98a97cbc8de1153",
+      "peter-rabbit page3": "010d210472c2992656ab296cb08ce9d225ec009a0f825ddf8b4dd532c0f3170a",
+      "peter-rabbit enlarge": "010d210472c2992656ab296cb08ce9d225ec009a0f825ddf8b4dd532c0f3170a",
+      "jungle-book open": "f81ab271ffaf0bacfe03bb38793b0254f86beadb8718b2c703b2726341aef04b",
+      "jungle-book page2": "da0c0be0b3461d2ad8eb0632ea48c1c13692abda50abd7fd35c4d0d27a12ca58",
+      "jungle-book page3": "4181343904788cba59573f0cd30691227c29de0411048c53037c091f341de470",
+      "jungle-book enlarge": "4181343904788cba59573f0cd30691227c29de0411048c53037c091f341de470"
+    },
+    "image_gaps_ms": {
+      "description": "Six separate pairs. Milliseconds from the PTY read containing the end of image placement to the read containing the first placeholder. Zero means one read. Three JPEG turns per pair.",
+      "before": {
+        "peter-rabbit page2": [
+          100.748494,
+          100.50136799999999,
+          101.45917700000001,
+          101.43411,
+          100.40821100000001,
+          100.53787899999999
+        ],
+        "jungle-book page2": [
+          100.52188999999998,
+          100.490982,
+          100.448398,
+          100.334478,
+          100.77301899999999,
+          100.443468
+        ],
+        "jungle-book page3": [
+          100.41610499999999,
+          100.41890099999998,
+          100.427998,
+          100.85398399999997,
+          100.59668900000003,
+          100.401668
+        ]
+      },
+      "after": {
+        "peter-rabbit page2": [
+          0.0,
+          0.0,
+          0.309078999999997,
+          0.2052359999999993,
+          0.22944799999999788,
+          0.0
+        ],
+        "jungle-book page2": [
+          0.08119100000000401,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "jungle-book page3": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "png": {
+      "workload": "Three full-size JPEG illustrations from the two EPUBs, decoded once with fmn-codec. Encoding only on logical CPU 2. Milliseconds of thread CPU time with two warmups, then ten paired trials in alternating order.",
+      "baseline": "fmn-codec encode_rgba8 Fast",
+      "optimized": "Opaque RGB8 Up filter with fmn-codec zlib_compress Fast and CRC-32",
+      "images": {
+        "6167896707003786019_peter04.jpg": {
+          "baseline_ms": [
+            45.892,
+            24.376,
+            24.222,
+            46.195,
+            46.572,
+            45.594,
+            46.031,
+            32.208,
+            22.962,
+            25.758
+          ],
+          "optimized_ms": [
+            31.337,
+            17.48,
+            28.542,
+            32.464,
+            32.119,
+            32.448,
+            32.584,
+            18.346,
+            16.742,
+            16.965
+          ],
+          "baseline_bytes": 296582,
+          "optimized_bytes": 272657,
+          "rgba_sha256": "5685b2f504747be277f4251f5f025005ffe8f2c0afbada1ff267ddb1a51b7117"
+        },
+        "183449936984221486_.jpg": {
+          "baseline_ms": [
+            115.613,
+            117.281,
+            136.725,
+            139.945,
+            137.043,
+            146.928,
+            165.302,
+            166.493,
+            166.552,
+            166.259
+          ],
+          "optimized_ms": [
+            132.22,
+            112.289,
+            135.904,
+            141.109,
+            76.583,
+            135.007,
+            89.594,
+            140.131,
+            140.721,
+            134.944
+          ],
+          "baseline_bytes": 1068577,
+          "optimized_bytes": 970397,
+          "rgba_sha256": "3fdc017aeda10249529614d925af2c5a537b37c7991e87154280ea8c354a0258"
+        },
+        "6834789845156904312_.jpg": {
+          "baseline_ms": [
+            103.947,
+            128.684,
+            109.274,
+            81.81,
+            89.724,
+            96.819,
+            146.38,
+            81.835,
+            142.608,
+            109.189
+          ],
+          "optimized_ms": [
+            89.75,
+            66.809,
+            63.052,
+            61.606,
+            70.399,
+            96.868,
+            62.638,
+            61.393,
+            54.907,
+            63.439
+          ],
+          "baseline_bytes": 915899,
+          "optimized_bytes": 787044,
+          "rgba_sha256": "b0c73611081de988995d3499f5bb0a981d45d99d85211048e81b0792e587af6a"
+        }
+      }
+    }
   }
 }
