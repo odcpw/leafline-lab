@@ -100,7 +100,10 @@ for arm in "${arms[@]}"; do
         export XDG_CACHE_HOME="$HOME/.cache" XDG_STATE_HOME="$HOME/.local/state"
         export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
         mkdir -p "$XDG_CACHE_HOME/blood"
-        if [[ ! -d "$XDG_CACHE_HOME/blood/pkgs" ]]; then
+        if [[ -L "$XDG_CACHE_HOME/blood/pkgs" && ! -e "$XDG_CACHE_HOME/blood/pkgs" ]]; then
+            # A moved checkout can leave a dangling compiler-cache link.
+            ln -sfnT "$root/.tools/registry/.cache/blood/pkgs" "$XDG_CACHE_HOME/blood/pkgs"
+        elif [[ ! -e "$XDG_CACHE_HOME/blood/pkgs" ]]; then
             ln -s "$root/.tools/registry/.cache/blood/pkgs" "$XDG_CACHE_HOME/blood/pkgs"
         fi
         unset BLOOD_DAEMON
