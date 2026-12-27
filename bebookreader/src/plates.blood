@@ -1,0 +1,135 @@
+namespace reader
+
+// Thumbnail locations live in our own cache and are keyed by the encoded art.
+// Ignore stale/malicious paths from a library copied from another machine.
+priv fn thumb_dir() -> str needs { std.sys.Env } {
+    let .Some(base) = std.sys.cache_dir() else { return "" }
+    if !std.path.is_abs(base) { return "" }
+    std.path.join(base, "bebookreader/shelf")
+}
+
+priv fn cache_jacket(art: Jacket, bytes: [u8]) -> str needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    if art.width == 0 { return "" }
+    let dir = thumb_dir()
+    if dir.is_empty() { return "" }
+    let stamp = std.hash.xxh64(bytes, 0)
+    let path = std.path.join(dir, "$stamp.png")
+    if (try std.sys.Fs.lstat(path)) is .Ok(info) && info.kind is .File && info.len > 0 { return path }
+    let png = jacket_png(art)
+    if png.is_empty() { return "" }
+    let app_dir = std.path.parent(dir) ?? return ""
+    let cache = std.path.parent(app_dir) ?? return ""
+    std.sys.Fs.make_dir_all(cache) ?? return ""
+    if !desktop_cache_folder(app_dir) || !desktop_cache_folder(dir) { return "" }
+    let staged = std.sys.AtomicFile.create(path, 0o600) ?? return ""
+    if (try staged.write_all(png.view_of())).is_err() { staged.abort(); return "" }
+    staged.commit() ?? return ""
+    path
+}
+
+pub fn cache_cover(book: Book) -> str needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let art = artwork(book.cover.view_of())
+    cache_jacket(art, book.cover.view_of())
+}
+
+priv fn prepare_thumbs(mut d: Desk) needs { std.sys.Fs, std.sys.Env } {
+    if !shelf_panel(d.panel) || !d.lib.grid || !d.native { d.thumbs.clear(); return }
+    let dir = thumb_dir()
+    if dir.is_empty() { return }
+    let seen: Set<str> = Set.new()
+    for i in shelf_visible(d) {
+        if i >= d.lib.books.len() { continue }
+        let key = d.lib.books[i].thumb.clone()
+        if key.is_empty() || (std.path.parent(key) ?? "") != dir || !key.ends_with(".png") { continue }
+        if !seen.insert(key.clone()) || d.thumbs.contains(key) { continue }
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(key, 1048576) ?? std.bytes.Bytes.new()
+        d.thumbs.insert(key.clone(), make_jacket(raw.view_of()))
+    }
+    d.thumbs.retain { path, _ => seen.contains(path) }
+}
+
+priv fn load_archive(mut d: Desk) needs { std.sys.Fs } {
+    if d.archive.is_some() { return }
+    let data = std.sys.Fs.read_regular_bounded(d.lib.books[0].path, 134217728) ?? return
+    let archive = zip.Archive.from_bytes_with(data.view_of(), epub_options()) ?? return
+    d.archive = .Some(move archive)
+}
+
+priv fn resource_bytes(d: Desk, fig: Figure) -> Vec<u8> {
+    if !fig.embedded.is_empty() { return fig.embedded.clone() }
+    if !fig.path.is_empty() && d.archive is .Some(archive) {
+        return epub_cover(archive, epub_options(), fig.path)
+    }
+    []
+}
+
+// Dimensions are measured once per chapter. Redraws and page turns decode only
+// newly visible images. Limit repeated references and decompression per layout.
+priv fn prepare_dimensions(mut d: Desk) {
+    let c = d.here.chapter
+    if !d.native || d.book.chapters[c].figures.is_empty() || !d.dimensions.is_empty() { return }
+    let sizes: Map<str,(u64,u64)> = Map.new()
+    let budget: u64 = 67108864
+    for fig in d.book.chapters[c].figures {
+        if !fig.path.is_empty() && sizes.get_view(fig.path) is .Some(size) {
+            d.dimensions.push(size.to_owned())
+            continue
+        }
+        if budget == 0 { d.dimensions.push((0, 0)); continue }
+        let raw = resource_bytes(d, fig)
+        budget = budget.saturating_sub(raw.len())
+        let size = artwork_dimensions(raw.view_of())
+        if !fig.path.is_empty() { sizes.insert(fig.path.clone(), size) }
+        d.dimensions.push(size)
+    }
+}
+
+priv fn set_native(mut d: Desk, native: bool) needs { std.sys.Fs } {
+    if native == d.native { return }
+    d.native = native
+    if native {
+        let external = for ch in d.book.chapters {
+            if !ch.figures.is_empty() { break true }
+        } else { false }
+        if external { load_archive(mut d) }
+        prepare_dimensions(mut d)
+    }
+    arrange(mut d)
+}
+
+priv fn preload(mut d: Desk) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    prepare_thumbs(mut d)
+    if !d.native || !(d.panel is .Read) { return }
+    let end = visible_end(d.lines, d.row, d.layout.height)
+    let visible: Set<u64> = Set.new()
+    for i in d.row..end {
+        let .Some(index) = d.lines[i].figure else { continue }
+        if !visible.insert(index) || d.pictures.contains(index) { continue }
+        let data = resource_bytes(d, d.book.chapters[d.here.chapter].figures[index])
+        d.pictures.insert(index, artwork(data.view_of()))
+    }
+    d.pictures.retain { i, _ => visible.contains(i) }
+}
+
+priv fn open_figure(mut d: Desk, index: u64) needs { SystemFonts, std.sys.Fs } {
+    if index >= d.book.chapters[d.here.chapter].figures.len() { return }
+    if d.pictures.get_view(index) is .Some(plate) { d.picture = plate.to_owned() }
+    else {
+        load_archive(mut d)
+        let data = resource_bytes(d, d.book.chapters[d.here.chapter].figures[index])
+        d.picture = artwork(data.view_of())
+    }
+    if d.picture.width == 0 { d.message = "Cannot decode this illustration"; return }
+    d.plate += 1
+    let block = d.book.chapters[d.here.chapter].figures[index].block
+    d.alt = d.book.chapters[d.here.chapter].blocks[block].clone()
+    if d.native { d.panel = .Picture }
+    else { d.viewer = true; d.picture_viewer = true }
+}
+
+priv fn inspect_cover(mut d: Desk) {
+    if d.art.width == 0 { d.message = "This book has no cover artwork"; return }
+    d.plate += 1
+    if d.native { d.panel = .Cover }
+    else { d.viewer = true; d.picture_viewer = false }
+}

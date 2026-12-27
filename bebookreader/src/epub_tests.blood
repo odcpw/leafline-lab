@@ -1,0 +1,338 @@
+namespace reader
+
+test "TXT joins wrapped lines, handles BOM and CR, and rejects empty and non-UTF-8 data" {
+    let parsed = decode_book("/tmp/A_book.TXT", "﻿  Hello  \r\n world!\r\n \rCafé")
+    assert parsed.is_ok()
+    if parsed is .Ok(book) {
+        assert book.title == "A book"
+        assert book.toc.len() == 1 && book.toc[0].title == "Text"
+        assert book.chapters[0].blocks.len() == 2
+        assert book.chapters[0].blocks[0] == "Hello world!"
+        assert book.chapters[0].blocks[1] == "Café"
+    }
+    let bad: Vec<u8> = [255]
+    assert decode_book("empty.txt", "  \n").is_err()
+    assert decode_book("bad.txt", bad).is_err()
+}
+
+test "XHTML retains inline whitespace and punctuation without leaking styles or heading text" {
+    let page = epub_page("<html><head><title>Chapter</title><style>p{}</style></head><body epub:type='bodymatter'><hgroup><h2>I</h2><p>River</p></hgroup><p>A <b>girl</b>&nbsp;re<i>turns</i>!&#x2014;&#233;&amp;.</p><script>skip</script><p>Next<br/>Line</p></body></html>")?
+    assert page.doc_title == "Chapter"
+    assert page.heading == "I River"
+    assert page.body
+    epub_strip_title(mut page, "I: River")
+    assert page.blocks.len() == 3
+    assert page.blocks[0] == "A girl returns!—é&."
+    assert page.blocks[1] == "Next"
+    assert page.blocks[2] == "Line"
+    assert epub_description("<p>By <i>A</i>.</p><p>In print.</p>") == "By A . In print."
+}
+
+test "EPUB links resolve against documents without escaping the archive" {
+    assert epub_href("OPS/nav/toc.xhtml", "../Text/Ch%201.xhtml#start") == "OPS/Text/Ch 1.xhtml"
+    assert epub_href("toc.ncx", "./a%23b.xhtml#i") == "a#b.xhtml"
+    assert epub_href("a.opf", "#one") == "a.opf"
+    assert epub_href("OPS/a.opf", "../../outside") == ""
+    assert epub_href("OPS/a.opf", "https://example.org/book") == ""
+    assert epub_href("a.opf", "%ff.html") == ""
+}
+
+priv fn epub_fixture(package_xml: str) -> zip.Archive fails { zip.Error } {
+    let archive = zip.Archive.new()
+    archive.put("mimetype", "application/epub+zip", .Stored)?
+    archive.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path='OPS/content.opf'/></rootfiles></container>", .Stored)?
+    archive.put("OPS/content.opf", package_xml, .Stored)?
+    archive
+}
+
+test "EPUB 3 reads the spine, metadata, navigation landmarks and SVG-embedded jacket" {
+    let archive = epub_fixture("""
+        <package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>Water &amp; Wind</dc:title><dc:creator>A. Author</dc:creator><dc:creator>B. Author</dc:creator>
+          <dc:description>&lt;p&gt;An &lt;i&gt;adventure&lt;/i&gt;.&lt;/p&gt;</dc:description>
+        </metadata><manifest>
+          <item id="chapter" href="Text/Ch%201.xhtml" media-type="application/xhtml+xml"/>
+          <item id="intro" href="Text/intro.xhtml" media-type="application/xhtml+xml"/>
+          <item id="jacket" href="img/cover.svg" properties="cover-image" media-type="image/svg+xml"/>
+          <item id="toc" href="Nav/toc.xhtml" properties="nav" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="intro"/><itemref idref="chapter"/></spine></package>
+        """)?
+    archive.put("OPS/Text/intro.xhtml", "<html><head><title>Publisher</title></head><body><p>Preface.</p></body></html>", .Stored)?
+    archive.put("OPS/Text/Ch 1.xhtml", "<body><section id='one'><hgroup><h2>I</h2><p>River</p></hgroup><p>The <em>Mole</em>.</p><p>Another paragraph.</p></section></body>", .Deflated)?
+    archive.put("OPS/Nav/toc.xhtml", "<nav epub:type='toc'><a href='../Text/Ch%201.xhtml#one'><span>I</span>: River</a></nav><nav epub:type='landmarks'><a href='../Text/Ch%201.xhtml#one' epub:type='bodymatter'>Read</a></nav>", .Stored)?
+    archive.put("OPS/img/cover.svg", "<svg><image xlink:href='data:image/jpeg;base64,/9j/'/></svg>", .Stored)?
+    match decode_book("wind.epub", archive.to_bytes()) {
+        .Ok(book) => {
+            assert book.title == "Water & Wind"
+            assert book.author == "A. Author, B. Author"
+            assert book.description == "An adventure ."
+            assert book.chapters.len() == 2
+            assert book.start == 1
+            assert book.chapters[0].title == "Publisher"
+            assert book.chapters[1].title == "I: River"
+            assert book.chapters[1].blocks.len() == 2
+            assert book.chapters[1].blocks[0] == "The Mole."
+            assert book.cover.len() == 3 && book.cover[1] == 216
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "EPUB 2 uses NCX labels, guide start and wrapped cover in the ZIP only" {
+    let archive = epub_fixture("""
+        <package><metadata><meta name="cover" content="jacket"/></metadata><manifest>
+          <item id="a" href="a.html" media-type="text/html"/>
+          <item id="b" href="b.html" media-type="text/html"/>
+          <item id="jacket" href="Cover/front.xhtml" media-type="application/xhtml+xml"/>
+          <item id="n" href="nav.ncx" media-type="application/x-dtbncx+xml"/>
+        </manifest><spine toc="n"><itemref idref="a"/><itemref idref="b"/><itemref idref="b"/></spine>
+        <guide><reference type="text" href="b.html#start"/></guide></package>
+        """)?
+    archive.put("OPS/a.html", "<body><p>First.</p></body>", .Stored)?
+    archive.put("OPS/b.html", "<body><p id='start'>Second.</p></body>", .Stored)?
+    archive.put("OPS/nav.ncx", "<navMap><navPoint><navLabel><text>One &amp; Two</text></navLabel><content src='b.html#start'/></navPoint></navMap>", .Stored)?
+    archive.put("OPS/Cover/front.xhtml", "<body><img src='../../img.jpg'/></body>", .Stored)?
+    archive.put("img.jpg", "abc", .Stored)?
+    match decode_book("A_Name.EPUB", archive.to_bytes()) {
+        .Ok(book) => {
+            assert book.title == "A Name"
+            assert book.start == 1
+            assert book.chapters.len() == 2
+            assert book.chapters[1].title == "One & Two"
+            assert book.chapters[1].blocks[0] == "Second."
+            assert book.cover.len() == 3 && book.cover[0] == 'a'
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "decode_book refuses non-books, unreadable ZIPs and invalid UTF-8 chapters" {
+    assert decode_book("book.pdf", "invalid").is_err()
+    assert decode_book("bad.epub", "PK").is_err()
+    let archive = epub_fixture("<package><manifest><item id='ch' href='c.xhtml'/></manifest><spine><itemref idref='ch'/></spine></package>")?
+    assert decode_book("missing.epub", archive.to_bytes()).is_err()
+    let invalid: Vec<u8> = ['<', 'p', '>', 255, '<', '/', 'p', '>']
+    archive.put("OPS/c.xhtml", invalid, .Stored)?
+    assert decode_book("broken.epub", archive.to_bytes()).is_err()
+}
+
+test "Illustrations resolve relative to the chapter, including SVG references and image-only pages" {
+    let archive = epub_fixture("""
+        <package><manifest>
+          <item id="a" href="text/a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="img/plate.jpg" media-type="image/jpeg"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>
+        """)?
+    archive.put("OPS/text/a.xhtml", """
+        <body><p>Intro</p>
+          <p><img alt="A fox" src="../img/red%20fox.png#part"/></p>
+          <svg><title>Owl</title><image xlink:href="../img/owl.svg"/></svg>
+          <p><img src="https://remote.invalid/x.jpg"/></p>
+        </body>
+        """, .Stored)?
+    archive.put("OPS/img/owl.svg", "<svg><image xlink:href='plate.jpg'/></svg>", .Stored)?
+    archive.put("OPS/img/plate.jpg", "Plate", .Stored)?
+    archive.put("OPS/img/red fox.png", "Fox", .Stored)?
+    let wire = archive.to_bytes()
+    match decode_book("plates.epub", wire) {
+        .Ok(book) => {
+            assert book.chapters.len() == 2
+            assert book.chapters[0].figures.len() == 2
+            assert book.chapters[0].figures[0].block == 1
+            assert book.chapters[0].figures[1].block == 2
+            assert book.chapters[0].blocks[1] == "[A fox]"
+            assert book.chapters[0].blocks[2] == "[Owl]"
+            assert book.chapters[0].blocks[3] == "[Illustration]"
+            assert book.chapters[1].figures[0].path == "OPS/img/plate.jpg"
+            assert std.bytes.eq(figure_bytes(wire, book.chapters[0].figures[0].path), "Fox")
+            assert std.bytes.eq(figure_bytes(wire, book.chapters[0].figures[1].path), "Plate")
+            assert figure_bytes(wire, "missing").is_empty()
+            assert figure_bytes("bad", "test").is_empty()
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "TXT prefers explicit metadata, then bylines, then plausible filenames" {
+    match decode_book("Jane Doe - Other.txt", "Title: Night\nAuthor: Ada Note\n\nText") {
+        .Ok(book) => { assert book.title == "Night" && book.author == "Ada Note" },
+        .Err(_) => assert false,
+    }
+    match decode_book("pg1111.txt", "Morning\n\nby Ada Note\n\nText") {
+        .Ok(book) => { assert book.title == "Morning" && book.author == "Ada Note" },
+        .Err(_) => assert false,
+    }
+    match decode_book("Jane Doe - The Tale.txt", "First line") {
+        .Ok(book) => { assert book.title == "The Tale" && book.author == "Jane Doe" },
+        .Err(_) => assert false,
+    }
+}
+
+test "Repeated chapter labels are removed before assigning consecutive illustration positions" {
+    let archive = epub_fixture("<package><manifest><item id='a' href='body.xhtml'/></manifest><spine><itemref idref='a'/></spine></package>")?
+    archive.put("OPS/body.xhtml", "<head><title>Part One</title></head><body><p>Part One</p><p>First words</p><img src='a.jpg'/><img src='b.jpg'/></body>", .Stored)?
+    archive.put("OPS/a.jpg", "a", .Stored)?
+    archive.put("OPS/b.jpg", "b", .Stored)?
+    match decode_book("separate.epub", archive.to_bytes()) {
+        .Ok(book) => {
+            assert book.chapters[0].title == "Part One"
+            assert book.chapters[0].blocks[0] == "First words"
+            assert book.chapters[0].figures[0].block == 1
+            assert book.chapters[0].figures[1].block == 2
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "NCX nested fragments, empty XHTML elements, UTF-8 anchors and unlisted chapters" {
+    let archive = epub_fixture("""
+        <package><metadata><title>Two Sections</title></metadata><manifest>
+          <item id="second" href="end.xhtml" media-type="application/xhtml+xml"/>
+          <item id="first" href="a%20b.xhtml" media-type="application/xhtml+xml"/>
+          <item id="toc" href="nav/toc.ncx" media-type="application/x-dtbncx+xml"/>
+        </manifest><spine toc="toc"><itemref idref="first"/><itemref idref="second"/></spine></package>
+        """)?
+    archive.put("OPS/nav/toc.ncx", """
+        <ncx><navMap><navPoint><navLabel><text>Second paragraph</text></navLabel>
+          <content src="../a%20b.xhtml#next"/><navPoint><content src="../a%20b.xhtml#caf%C3%A9"/>
+          <navLabel><text>Halfway</text></navLabel></navPoint></navPoint></navMap></ncx>
+        """, .Stored)?
+    archive.put("OPS/a b.xhtml", """
+        <html><head><script src="unused.js"/></head><body><p>Read <em>this</em>.</p>
+        <p id="next"><span id="empty"/>Keep reading.</p><p>Été <a name="café"/>serein.</p></body></html>
+        """, .Stored)?
+    archive.put("OPS/end.xhtml", "<html><body><h1>End</h1><p>Last words.</p></body></html>", .Stored)?
+    match decode_book("two.epub", archive.to_bytes()) {
+        .Ok(book) => {
+            assert book.toc.len() == 3
+            assert book.toc[0].title == "Second paragraph"
+            assert book.toc[0].at == Spot { block: 1 }
+            assert book.toc[1].title == "Halfway"
+            assert book.toc[1].at == Spot { block: 2, offset: 5 }
+            assert book.toc[2].title == "End" && book.toc[2].at == Spot { chapter: 1 }
+            assert book.chapters[0].blocks[0] == "Read this."
+            assert book.chapters[0].blocks[1] == "Keep reading."
+            assert book.chapters[0].emphasis[0] == Emphasis { block: 0, start: 4, end: 9, bold: false }
+            assert book.chapters[1].blocks[0] == "Last words."
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "EPUB 3 resolves precise bodymatter and sorts anchors after stripping a repeated heading" {
+    let archive = epub_fixture("""
+        <package><manifest><item id="a" href="text.xhtml"/><item id="n" href="nav.xhtml" properties="nav"/></manifest>
+        <spine><itemref idref="a"/></spine></package>
+        """)?
+    archive.put("OPS/nav.xhtml", """
+        <nav epub:type="toc"><a href="text.xhtml#top">I: The River</a>
+          <a href="text.xhtml#end">After</a><a href="text.xhtml#turn">A turn</a>
+          <a href="text.xhtml#unknown">Unknown</a><a href="missing.xhtml">Ignore me</a></nav>
+        <nav epub:type="landmarks"><a epub:type="bodymatter" href="text.xhtml#turn">Read</a></nav>
+        """, .Stored)?
+    archive.put("OPS/text.xhtml", """
+        <body><hgroup id="top"><h2>I</h2><p>The <em>River</em></p></hgroup><p>First.</p>
+        <h3>Subtitle</h3><p>Rivière <strong id="turn">bleue</strong>.</p><span id="end"/></body>
+        """, .Stored)?
+    match decode_book("one.epub", archive.to_bytes()) {
+        .Ok(book) => {
+            assert book.toc.len() == 4
+            assert book.toc[0].title == "I: The River" && book.toc[0].at == Spot {}
+            assert book.toc[1].title == "Unknown" && book.toc[1].at == Spot {}
+            assert book.toc[2].at == Spot { block: 2, offset: 8 }
+            assert book.toc[3].at == Spot { block: 2, offset: 15 }
+            assert book.start == 0 && book.start_block == 2 && book.start_offset == 8
+            assert book.chapters[0].headings.len() == 1 && book.chapters[0].headings[0] == 1
+            assert book.chapters[0].emphasis.len() == 1
+            assert book.chapters[0].emphasis[0] == Emphasis { block: 2, start: 8, end: 14, bold: true }
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "XHTML preserves nested styles, actual subtitles, lists, table rows, and heading groups" {
+    let page = epub_page("""
+        <body><h1>Different heading</h1><p>É<i>té <b>cd</b> x</i>!</p>
+        <div hidden="hidden">Not in the text</div><math>equation</math><li>First</li>
+        <tr><th>Item</th><td>23</td></tr><hgroup><h2>Part</h2><p>Next</p></hgroup></body>
+        """)?
+    epub_strip_title(mut page, "Chapter I")
+    assert page.headings.len() == 2 && page.headings[0] == 0 && page.headings[1] == 4
+    assert page.blocks[1] == "Été cd x!"
+    assert page.blocks[2] == "• First"
+    assert page.blocks[3] == "Item 23"
+    assert page.blocks[4] == "Part Next"
+    assert page.emphasis.len() == 3
+    assert page.emphasis[0] == Emphasis { block: 1, start: 2, end: 5, bold: false }
+    assert page.emphasis[1] == Emphasis { block: 1, start: 5, end: 8, bold: true }
+    assert page.emphasis[2] == Emphasis { block: 1, start: 8, end: 10, bold: false }
+}
+
+test "Plates split paragraphs, decode data images, preserve SVG overlays and embed local links" {
+    let archive = epub_fixture("""
+        <package><manifest><item id="a" href="text/a.xhtml"/><item id="cover" href="img/c.svg" properties="cover-image" media-type="image/svg+xml"/></manifest>
+        <spine><itemref idref="a"/></spine></package>
+        """)?
+    archive.put("OPS/text/a.xhtml", """
+        <body><p>Before <img src="data:image/png;base64,YWJj" alt="Map"/> after.</p>
+        <img src="data:image/png,%01%02"/><svg width="100" height="70">
+        <image xlink:href="../img/a%20map.jpg"/><rect width="5" height="7"/></svg>
+        <img src="../img/c.svg"/></body>
+        """, .Stored)?
+    archive.put("OPS/img/a map.jpg", "Map", .Stored)?
+    archive.put("OPS/img/c.svg", "<svg viewBox='0 0 1400 2100'><image href='a%20map.jpg'/><path d='M0 0'/></svg>", .Stored)?
+    match decode_book("drawing.epub", archive.to_bytes()) {
+        .Ok(book) => {
+            assert book.image_digest.is_empty()
+            assert book.chapters[0].figures.len() == 3
+            assert book.chapters[0].blocks.len() == 5
+            assert book.chapters[0].blocks[0] == "Before" && book.chapters[0].blocks[2] == "after."
+            assert book.chapters[0].figures[0].block == 1 && book.chapters[0].figures[1].block == 3
+            assert std.bytes.eq(book.chapters[0].figures[0].embedded, "abc")
+            assert book.chapters[0].figures[1].embedded[1] == 2
+            let svg = std.text.from_utf8(book.chapters[0].figures[2].embedded)?
+            assert svg.contains("xmlns=\"http://www.w3.org/2000/svg\"") && svg.contains("xmlns:xlink=")
+            assert svg.contains("data:image/jpeg;base64,TWFw") && svg.contains("<rect") && !svg.contains("../")
+            let cover = std.text.from_utf8(book.cover)?
+            assert cover.contains("data:image/jpeg;base64,TWFw") && cover.contains("<path") && cover.contains("1400 2100")
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "Image-only spine identity includes raw embedded bytes, archive path, CRC and uncompressed length" {
+    let archive = epub_fixture("""
+        <package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.jpg" media-type="image/jpeg"/></manifest>
+        <spine><itemref idref="a"/><itemref idref="b"/></spine></package>
+        """)?
+    archive.put("OPS/a.xhtml", "<body><img src='data:image/png;base64,YWJj'/></body>", .Stored)?
+    archive.put("OPS/b.jpg", "123456789", .Stored)?
+    match decode_book("comic.epub", archive.to_bytes()) {
+        .Ok(book) => {
+            let expected = std.bytes.Bytes.new()
+            expected.push_str("abcOPS/b.jpg")
+            expected.push_u32_le(0xcbf43926)
+            expected.push_u64_le(9)
+            assert book.image_digest == std.enc.hex_32(std.hash.blake3(expected))
+            assert book.toc.len() == 2
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "Legacy HTML fallback accepts unquoted attributes and hides raw script and boolean hidden content" {
+    let page = epub_page("<body><script>if (x < y) run();</script><p id=section>Hello<br>reader</p><p hidden>Ignore</p><img alt=Map src=../map.jpg></body>", "OPS/text/a.html")?
+    assert page.blocks.len() == 3
+    assert page.blocks[0] == "Hello" && page.blocks[1] == "reader"
+    assert page.blocks[2] == "[Map]" && page.figures[0].path == "OPS/map.jpg"
+    assert page.anchors.contains("section")
+}
+
+/// Resolve a local illustration on demand, with the same header, size and
+/// integrity checks as a cover. Missing or unsupported references yield [].
+priv fn figure_bytes(data: [u8], path: str) -> Vec<u8> {
+    if path.is_empty() || path.len() > 2048 { return [] }
+    let opts = epub_options()
+    let .Ok(archive) = try zip.Archive.from_bytes_with(data, opts) else { return [] }
+    epub_cover(archive, opts, path)
+}

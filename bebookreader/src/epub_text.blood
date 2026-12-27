@@ -1,0 +1,57 @@
+namespace reader
+
+priv const BOOK_ENTRY_LIMIT: u64 = 8_388_608
+priv const BOOK_BLOCK_LIMIT: u64 = 250_000
+
+// Paragraphs are stored as terminal-safe plain text, never as markup. Collapse
+// whitespace only *after* joining inline runs, so e.g. 'un<i>do</i>!' stays intact.
+priv fn book_plain(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    let space = false
+    for c in s.chars() {
+        if std.text.is_whitespace(c) {
+            space = !out.is_empty()
+        } else if c >= 32 && (c < 127 || c > 159) && c != 0xfeff && c != 0xad
+            && c != 0x2060 && c != 0x200b && (c < 0x202a || c > 0x202e) {
+            if space { out.push(" ") }
+            space = false
+            out.push_char(c)
+        }
+    }
+    out
+}
+
+priv fn book_short(s: str, limit: u64) -> str {
+    if s.len() <= limit { return s.clone() }
+    s[0..s.floor_char_boundary(limit)].clone()
+}
+
+priv fn text_book(path: str, data: [u8]) -> Result<Book, str> {
+    if data.len() > BOOK_ENTRY_LIMIT { return .Err("Text file exceeds 8 MiB") }
+    let .Ok(raw) = try std.text.from_utf8_slice(data) else { return .Err("Expected UTF-8 text") }
+    let lines = raw.replace("\r\n", "\n").replace("\r", "\n")
+    let blocks: Vec<str> = []
+    let paragraph = ""
+    let front = BookFront {}
+    let at: u64 = 0
+    while lines[at..].starts_with("\u{feff}") { at += 3 }
+    while at <= lines.len() {
+        let end = lines.find_from("\n", at) ?? lines.len()
+        // Title, author and byline may be distinct lines of a single paragraph.
+        if front.remaining > 0 { front_line(mut front, lines[at..end]) }
+        let line = book_plain(lines[at..end])
+        if !line.is_empty() {
+            if !paragraph.is_empty() { paragraph.push(" ") }
+            paragraph.push(line)
+        }
+        if (line.is_empty() || end == lines.len()) && !paragraph.is_empty() {
+            if blocks.len() >= BOOK_BLOCK_LIMIT { return .Err("Too many paragraphs") }
+            blocks.push(std.mem.take(mut paragraph))
+        }
+        at = end + 1
+    }
+    if blocks.is_empty() { return .Err("This text file is empty") }
+    let book = Book { title: "", author: "", chapters: [Chapter { title: "Text", blocks }] }
+    resolve_front(path, move front, mut book)
+    .Ok(book)
+}

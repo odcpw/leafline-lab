@@ -1,0 +1,201 @@
+namespace reader
+
+@derive(Copy)
+priv enum ShelfAction {
+    Open, Inspect, Reveal, Finish, AskUnread, AskHide, Unread, Hide, Cancel,
+    Grid, Collection(u64), Refresh, Visit(Panel), Reading(u32),
+}
+
+priv struct ShelfCommand { action: ShelfAction, label: str, key: str }
+
+priv struct ShelfMenu {
+    base: Panel = .Shelf,
+    title: str = "Bookshelf",
+    targets: Vec<u64> = [],
+    anchor: Option<(u64, u64)> = .None,
+    palette: bool = false,
+    query: str = "",
+    commands: Vec<ShelfCommand> = [],
+    filtered: Vec<u64> = [],
+    cursor: u64 = 0,
+}
+
+priv fn ShelfMenu.add(mut menu: ShelfMenu, action: ShelfAction, label: str, key: str) {
+    menu.filtered.push(menu.commands.len())
+    menu.commands.push(ShelfCommand { action, label: label.clone(), key: key.clone() })
+}
+
+priv fn shelf_menu_step(mut menu: ShelfMenu, down: bool, step: u64) {
+    shelf_step(mut menu.cursor, menu.filtered.len(), down, step)
+}
+
+priv fn shelf_actions(mut d: Desk, palette: bool, on_item: bool, anchor: Option<(u64, u64)>) needs { std.sys.Fs } {
+    let menu = ShelfMenu { base: d.panel, palette, anchor }
+    if on_item { menu.targets = shelf_targets(d) }
+    let count = menu.targets.len()
+    if d.panel is .Details {
+        menu.title = "Book details"
+        if count == 1 {
+            menu.title = d.options[d.selected].label.clone()
+            menu.add(.Open, "Open selection", "Enter")
+        }
+    } else {
+        if count == 1 {
+            let v: view Volume = d.lib.books[menu.targets[0]]
+            menu.title = v.title.clone()
+            menu.add(.Open, "Continue reading", "Enter")
+            menu.add(.Inspect, "Book details", "i")
+            if v.path != sample_path() { menu.add(.Reveal, "Show in folder", "") }
+        } else if count > 1 { menu.title = "$count books" }
+        if count > 0 {
+            let finish = for id in menu.targets {
+                if shown_percent(d.lib.books[id]) < 100 { break true }
+            } else { false }
+            if finish { menu.add(.Finish, "Mark as finished", "") }
+            else { menu.add(.AskUnread, "Mark as unread…", "") }
+            menu.add(.AskHide, "Remove from shelf…", "Del")
+        }
+        menu.add(.Grid, if d.lib.grid { "List view" } else { "Cover grid" }, "v")
+        for i in 0..5u64 { menu.add(.Collection(i), collection_name(i), "") }
+        menu.add(.Refresh, "Scan folders", "r")
+    }
+    if palette {
+        menu.title = "Leafline commands"
+        menu.add(.Reading('m'), "Bookmarks", "m")
+        menu.add(.Reading('H'), "Highlights and notes", "H")
+        menu.add(.Reading('c'), "Contents", "c")
+        menu.add(.Reading('f'), "Focus mode", "f")
+        menu.add(.Reading('/'), "Find in book", "/")
+        menu.add(.Reading('l'), "Bookshelf", "l")
+    }
+    menu.add(.Visit(.FindAll), "Search all books", "s")
+    menu.add(.Visit(.Files), "Open book…", "o")
+    menu.add(.Visit(.Settings), "Reading settings", ",")
+    if palette { menu.add(.Visit(.Keys), "Keyboard shortcuts", "?") }
+    d.shelf.menu = move menu
+    d.panel = .ShelfActions
+}
+
+priv fn confirm_shelf(mut d: Desk, move ids: Vec<u64>, hide: bool) {
+    if ids.is_empty() { return }
+    let count = ids.len()
+    let title = if hide { "Remove $count from shelf?" } else { "Reset progress for $count?" }
+    let menu = ShelfMenu { base: d.panel, targets: move ids, title: move title }
+    menu.add(.Cancel, "Cancel", "Esc")
+    if hide { menu.add(.Hide, "Remove · keep files and notes", "") }
+    else { menu.add(.Unread, "Mark unread · keep notes", "") }
+    d.shelf.menu = move menu
+    d.panel = .ConfirmShelf
+}
+
+priv fn update_shelf_status(mut d: Desk, ids: Vec<u64>, action: ShelfAction) {
+    for id in ids {
+        if id >= d.lib.books.len() || d.lib.books[id].hidden {
+            d.message = "Selection changed · please try again"
+            refresh_shelf(mut d)
+            return
+        }
+    }
+    for id in ids {
+        if action is .Hide { d.lib.books[id].hidden = true; continue }
+        d.lib.books[id].finished = action is .Finish
+        if action is .Unread {
+            let start = d.lib.books[id].start
+            d.lib.books[id].percent = 0
+            d.lib.books[id].at = start
+            if id == 0 {
+                let panel = d.panel
+                go_to(mut d, start, false)
+                d.panel = panel
+                d.position_dirty = false
+            }
+        }
+    }
+    d.dirty = true
+    refresh_shelf(mut d)
+    d.message = match action {
+        .Hide => "Removed from shelf · files and notes kept",
+        .Finish => "Marked finished", _ => "Marked unread",
+    }
+}
+
+priv fn shelf_visit(mut d: Desk, panel: Panel) needs { std.sys.Fs, std.sys.Env } {
+    suspend_shelf(mut d)
+    start_panel(mut d, panel)
+}
+
+priv fn shelf_toggle(mut d: Desk) {
+    d.lib.grid = !d.lib.grid
+    d.dirty = true
+}
+
+priv fn dismiss_shelf_menu(mut d: Desk) {
+    d.panel = d.shelf.menu.base
+    d.shelf.menu = ShelfMenu {}
+}
+
+priv fn activate_shelf_menu(mut d: Desk) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    if d.shelf.menu.cursor >= d.shelf.menu.filtered.len() { return }
+    let menu = std.mem.replace(mut d.shelf.menu, ShelfMenu {})
+    d.panel = menu.base
+    let action = menu.commands[menu.filtered[menu.cursor]].action
+    let id = if menu.targets.is_empty() { 0u64 } else { menu.targets[0] }
+    match action {
+        .Cancel => (),
+        .Open => open_shelf_book(mut d, id),
+        .Inspect => inspect_shelf(mut d, id),
+        .Reveal => {
+            let path: view str = d.lib.books[id].path
+            if std.path.is_abs(path) { d.reveal = path.to_owned() }
+            else { d.message = "No containing folder" }
+        },
+        .AskHide | .AskUnread => confirm_shelf(mut d, move menu.targets, action is .AskHide),
+        .Hide | .Unread | .Finish => update_shelf_status(mut d, menu.targets, action),
+        .Grid => shelf_toggle(mut d),
+        .Collection(i) => change_collection(mut d, i),
+        .Refresh => d.rescan = true,
+        .Visit(panel) => shelf_visit(mut d, panel),
+        .Reading(key) => {
+            d.panel = .Read
+            d.shelf = ShelfView {}
+            d.edit.clear()
+            reading_key(mut d, key)
+        },
+    }
+}
+
+priv fn shelf_menu_filter(mut menu: ShelfMenu) {
+    let words = std.text.split_whitespace(std.text.lower(menu.query))
+    menu.cursor = 0
+    menu.filtered.clear()
+    for i in 0..menu.commands.len() {
+        let item: view ShelfCommand = menu.commands[i]
+        let text = std.text.lower("${item.label} ${item.key}")
+        let ok = for word in words { if !text.contains(word) { break false } } else { true }
+        if ok { menu.filtered.push(i) }
+    }
+}
+
+priv fn shelf_menu_key(mut d: Desk, key: u32, mods: u8) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let palette = d.shelf.menu.palette
+    if key == terminal.KEY_ESCAPE { dismiss_shelf_menu(mut d) }
+    else if key == terminal.KEY_ENTER { activate_shelf_menu(mut d) }
+    else if key == terminal.KEY_DOWN || (!palette && key == 'j') { shelf_menu_step(mut d.shelf.menu, true, 1) }
+    else if key == terminal.KEY_UP || (!palette && key == 'k') { shelf_menu_step(mut d.shelf.menu, false, 1) }
+    else if key == terminal.KEY_PAGE_DOWN || key == terminal.KEY_PAGE_UP {
+        let step = std.num.min<u64>(15, std.num.max<u64>(d.layout.rows, 3) - 2)
+        shelf_menu_step(mut d.shelf.menu, key == terminal.KEY_PAGE_DOWN, step)
+    } else if key == terminal.KEY_HOME { d.shelf.menu.cursor = 0 }
+    else if key == terminal.KEY_END {
+        let n = d.shelf.menu.filtered.len()
+        shelf_menu_step(mut d.shelf.menu, true, n)
+    } else if key == '/' && !palette { d.shelf.menu.palette = true }
+    else if key == terminal.KEY_BACKSPACE || (key == 'u' && mods & terminal.MOD_CTRL != 0) {
+        if key == 'u' { d.shelf.menu.query.clear() } else { shelf_erase(mut d.shelf.menu.query) }
+        shelf_menu_filter(mut d.shelf.menu)
+    } else if shelf_printable(key, mods) && d.shelf.menu.query.len() < 128 {
+        d.shelf.menu.palette = true
+        d.shelf.menu.query.push_scalar(key)
+        shelf_menu_filter(mut d.shelf.menu)
+    }
+}

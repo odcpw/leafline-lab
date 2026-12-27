@@ -1,0 +1,74 @@
+namespace reader
+
+@derive(Copy, Eq)
+pub struct Paper {
+    bg: terminal.Color, fg: terminal.Color, panel: terminal.Color,
+    soft: terminal.Color, rule: terminal.Color, accent: terminal.Color,
+    selected: terminal.Color, mono: bool,
+}
+
+priv fn mix_color(a: u32, b: u32, amount: u32) -> terminal.Color {
+    let rgb: u32 = 0
+    for i in 0..3u32 {
+        let shift = 8 * i
+        let first = (a >> shift) & 255
+        let second = (b >> shift) & 255
+        rgb |= ((first * (100 - amount) + second * amount) / 100) << shift
+    }
+    terminal.hex_color(rgb)
+}
+
+pub fn palette_name(n: u64) -> str {
+    if n == 1 { "Parchment" } else if n == 2 { "Midnight" } else { "Omarchy" }
+}
+
+pub fn colors(mode: u64, raw: str, mono: bool) -> Paper {
+    if mono {
+        return Paper { bg: .Default, fg: .Default, panel: .Default, soft: .Default, rule: .Default, accent: .Default, selected: .Default, mono }
+    }
+    let (bg, fg, accent) = match mode {
+        1 => (0xf4eddau32, 0x302e26u32, 0x80522eu32),
+        2 => (0x101724u32, 0xdce4eeu32, 0x8fbcdcu32),
+        _ => (0x111a17u32, 0xe4e9dcu32, 0xafd2a4u32),
+    }
+    if mode == 0 {
+        for line in raw.lines() {
+            let parts = line.split("=")
+            if parts.len() != 2 { continue }
+            let val = parts[1].trim().split(" #")[0].trim().replace("\"", "").replace("'", "").replace("#", "")
+            if val.len() != 6 { continue }
+            let rgb = std.text.from_hex(val) ?? continue
+            let n = (rgb[0].to_u32() << 16) | (rgb[1].to_u32() << 8) | rgb[2].to_u32()
+            match parts[0].trim() {
+                "background" => bg = n,
+                "foreground" => fg = n,
+                "accent" => accent = n,
+                _ => (),
+            }
+        }
+    }
+    Paper { bg: terminal.hex_color(bg), fg: terminal.hex_color(fg), panel: mix_color(bg, fg, 6),
+        soft: mix_color(bg, fg, 68), rule: mix_color(bg, fg, 27), accent: terminal.hex_color(accent),
+        selected: mix_color(bg, accent, 24), mono }
+}
+
+pub fn load_paper(mode: u64) -> Paper needs { std.sys.Fs, std.sys.Env } {
+    let mono = !(std.sys.Env.var("NO_COLOR") ?? "").is_empty()
+    let raw = ""
+    if mode == 0 && !mono && std.sys.state_dir() is .Some(path) {
+        let file = std.path.join(path, "omarchy/current/theme/colors.toml")
+        let data = std.sys.Fs.read_regular_bounded(file, 65536) ?? std.bytes.Bytes.new()
+        raw = data.to_str() ?? ""
+    }
+    colors(mode, raw, mono)
+}
+
+pub fn Paper.text(p: Paper) -> terminal.Style { terminal.style_fg_bg(p.fg, p.bg) }
+pub fn Paper.heading(p: Paper) -> terminal.Style { terminal.style_full(p.fg, p.bg, terminal.ATTR_BOLD) }
+pub fn Paper.subtle(p: Paper) -> terminal.Style { terminal.style_fg_bg(p.soft, p.bg) }
+pub fn Paper.divider(p: Paper) -> terminal.Style { terminal.style_fg_bg(p.rule, p.bg) }
+pub fn Paper.label(p: Paper) -> terminal.Style { terminal.style_full(p.accent, p.bg, terminal.ATTR_BOLD) }
+pub fn Paper.selected_row(p: Paper) -> terminal.Style {
+    terminal.style_full(p.fg, p.selected, if p.mono { terminal.ATTR_REVERSE } else { terminal.ATTR_BOLD })
+}
+pub fn Paper.as_panel(p: Paper) -> Paper { Paper { bg: p.panel, ..p } }

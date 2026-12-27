@@ -1,0 +1,31 @@
+-- No implementation details. Both scans keep i ≤ first xs n.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.kernels.specs use first
+from native.Bool use eqb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+pub bound : (xs : List ℕ) (n : ℕ) → first xs n ≤ length xs
+bound [] _ = omega
+bound (x ∷ xs) n = grind_qf (bound xs n)
+
+-- Up to and including the answer the equality test succeeds precisely there.
+pub test_at : (xs : List ℕ) (n i : ℕ) → i ≤ first xs n → i < length xs
+    → eqb n (get_or xs i 0) ≡ eqb i (first xs n)
+test_at [] _ _ _ never = absurd omega
+test_at (x ∷ xs) n zero before inside = grind_qf
+test_at (x ∷ xs) n (suc i) before inside =
+    let rest : i ≤ first xs n = grind_qf only before in
+    grind_qf only (before, test_at xs n i rest (omega only inside))
+
+-- Give the tactic the same characterization using Rattle's slice-index fact.
+pub scan_law : (xs : List ℕ) (n : ℕ)
+    → (first xs n ≤ length xs)
+    × ((i : ℕ) → i ≤ first xs n → i < length xs
+        → (get_elem? xs i ≡ some n) ↔ (i ≡ first xs n))
+scan_law xs n =
+    (bound xs n, λ i before inside.
+      grind_qf only (test_at xs n i before inside, get_elem?-eq-get_or xs 0 inside))

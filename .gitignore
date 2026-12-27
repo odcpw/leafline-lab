@@ -1,0 +1,13 @@
+.build/
+target/
+__pycache__/
+*.pyc
+/abookreader/bin/
+/abookreader/build/
+/asuite/build/
+/rebookreader/build/
+bazel-*
+/bebookreader/.tools/
+/bebookreader/.blood/
+/bebookreader/build/
+/bebookreader/bin/

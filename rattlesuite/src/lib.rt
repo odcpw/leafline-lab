@@ -1,0 +1,16 @@
+//! Bounded, in-memory ebook decoding and layout for terminal readers.
+//! No environment, filesystem, subprocess or terminal dependencies.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use kernels;
+pub mod archive;
+pub mod art;
+pub mod epub;
+pub mod find;
+pub mod flow;
+pub mod jpeg;
+pub mod model;
+pub mod paths;
+pub mod prose;
+pub mod xml;

@@ -1,0 +1,319 @@
+namespace reader
+
+@derive(Copy)
+pub enum Tap { Shortcut(u32), Section(u64), Item(u64), TextRow(u64), FigureAt(u64) }
+
+@derive(Copy)
+pub struct Zone { x: u64, y: u64, w: u64, h: u64, tap: Tap }
+
+priv fn jump_section(mut d: Desk, index: u64) {
+    if index < d.book.chapters.len() { go_to(mut d, Spot { chapter: index }, true) }
+}
+
+
+pub fn reading_key(mut d: Desk, key: u32) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let c = d.here.chapter
+    let l = d.layout
+    if key == 'q' { d.quit = true }
+    else if key == ' ' || key == terminal.KEY_RIGHT || key == terminal.KEY_PAGE_DOWN || key == terminal.KEY_ENTER {
+        turn(mut d, true, true)
+    } else if key == terminal.KEY_LEFT || key == terminal.KEY_PAGE_UP {
+        turn(mut d, false, true)
+    } else if key == 'j' || key == terminal.KEY_DOWN { turn(mut d, true, false) }
+    else if key == 'k' || key == terminal.KEY_UP { turn(mut d, false, false) }
+    else if key == ']' { jump_section(mut d, c + 1) }
+    else if key == '[' && c > 0 { jump_section(mut d, c - 1) }
+    else if key == 'g' || key == terminal.KEY_HOME { jump_section(mut d, c) }
+    else if key == 'G' || key == terminal.KEY_END {
+        let at = visible_at(d, d.pages[d.pages.len() - 1])
+        go_to(mut d, at, true)
+    } else if key == terminal.KEY_BACKSPACE {
+        if d.back.try_pop() is .Some(prev) { go_to(mut d, prev, false) }
+    } else if key == 'f' {
+        d.focus = !d.focus
+        d.lib.focus = d.focus
+        d.dirty = true
+        reflow(mut d, l.cols, l.rows)
+    } else if key == '+' || key == '=' || key == '-' {
+        let width = if key == '-' { d.lib.width - 4 } else { d.lib.width + 4 }
+        d.lib.width = std.num.clamp<u64>(width, 32, 110)
+        d.dirty = true
+        reflow(mut d, l.cols, l.rows)
+        d.message = "Measure · ${d.lib.width} columns"
+    } else if key == 'T' {
+        d.lib.palette = (d.lib.palette + 1) % 3
+        d.message = palette_name(d.lib.palette)
+        d.dirty = true
+    } else if key == 'h' { highlight(mut d) }
+    else if key == 'd' { d.lookup = passage_text(d); if d.lookup.is_empty() { d.message = "Select a word or line" } }
+    else if key == 'y' {
+        d.clipboard = passage_text(d)
+        if d.clipboard.is_empty() { d.message = "No text selected" }
+        if d.clipboard.len() > 65536 { d.clipboard.clear(); d.message = "Selection too large for clipboard" }
+    } else if key == 'b' {
+        let label = line_label(d)
+        let at = action_spot(d)
+        let added = toggle_mark(mut d.lib.books[0], at, label)
+        d.message = if added { "Bookmark saved" } else { "Bookmark removed" }
+        d.dirty = true
+    } else if key == 'n' || key == 'N' {
+        let n = d.hits.len()
+        if n == 0 { start_panel(mut d, .Find); return }
+        let i = if key == 'N' { (d.found + n - 1) % n } else { (d.found + 1) % n }
+        follow_hit(mut d, i)
+    } else if key == 'i' {
+        let end = visible_end(d.lines, d.row, l.height)
+        for i in d.row..end {
+            if d.lines[i].figure is .Some(index) { open_figure(mut d, index); return }
+        }
+        d.message = "No illustration on this page"
+    } else if key == 'c' { start_panel(mut d, .Contents) }
+    else if key == 'm' { start_panel(mut d, .Marks) }
+    else if key == 'H' { start_panel(mut d, .Notes) }
+    else if key == 'a' { start_panel(mut d, .Note) }
+    else if key == 'l' { start_panel(mut d, .Shelf) }
+    else if key == 'o' { start_panel(mut d, .Files) }
+    else if key == 'O' { start_panel(mut d, .Path) }
+    else if key == '/' { start_panel(mut d, .Find) }
+    else if key == 's' { start_panel(mut d, .FindAll) }
+    else if key == ',' { start_panel(mut d, .Settings) }
+    else if key == '?' || key == terminal.KEY_F1 { start_panel(mut d, .Keys) }
+    else if key == ':' { show_menu(mut d, .Commands, 0, 0) }
+    else if key == 'v' { inspect_cover(mut d) }
+    else if key == terminal.KEY_ESCAPE { d.selection = Passage {} }
+}
+
+priv fn remove_entry(mut d: Desk) {
+    if !(d.panel is .Marks | .Notes) || d.selected >= d.options.len() { return }
+    let index = d.options[d.selected].id
+    let _ = d.lib.books[0].marks.try_remove(index)
+    d.dirty = true
+    d.message = "Entry removed"
+    d.options.clear()
+    d.filtering = false
+    d.selection = Passage {}
+    fill_marks(mut d, d.panel is .Notes)
+    d.selected = std.num.min(d.selected, d.options.len().saturating_sub(1))
+}
+
+priv fn open_note(mut d: Desk, index: u64) {
+    d.hits.clear()
+    d.query.clear()
+    for item in d.options {
+        let mark: view Mark = d.lib.books[0].marks[item.id]
+        let last = if mark.end > item.target.offset { mark.end } else {
+            let chapter = item.target.chapter
+            let text: view str = d.book.chapters[chapter].blocks[item.target.block]
+            std.num.min(text.len(), item.target.offset + mark.label.len())
+        }
+        d.hits.push(Hit { at: item.target, end: last, preview: item.label.clone() })
+    }
+    follow_hit(mut d, index)
+}
+
+priv fn accept(mut d: Desk) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    if d.panel is .Note {
+        let note = d.edit.trim()
+        save_annotation(mut d, note)
+        d.panel = .Read
+        return
+    }
+    if d.panel is .Path { open_path(mut d); return }
+    let i = d.selected
+    if i >= d.options.len() { return }
+    let id = d.options[i].id
+    let target = d.options[i].target
+    match d.panel {
+        .Commands | .Context => menu_action(mut d, id.to_u32()),
+        .Keys => { if id > 0 { d.panel = .Read; reading_key(mut d, id.to_u32()) } },
+        .Marks => go_to(mut d, target, true),
+        .Notes => open_note(mut d, i),
+        .Contents => {
+            if d.options[i].path == "cover" { inspect_cover(mut d) }
+            else { go_to(mut d, target, true) }
+        },
+        .Find => follow_hit(mut d, i),
+        .Settings => adjust(mut d, true),
+        .FindAll => open_result(mut d, i),
+        .Files => {
+            let path = d.options[i].path.clone()
+            if d.options[i].folder { browse(mut d, path) }
+            else { switch_book(mut d, path) }
+        },
+        _ => (),
+    }
+    if d.panel is .Read { d.filtering = false }
+}
+
+pub fn type_text(mut d: Desk, text: str) {
+    let safe = terminal.sanitize(text)
+    if d.panel is .ShelfActions && d.shelf.menu.palette {
+        for c in safe.chars() { if d.shelf.menu.query.len() < 128 && c >= 32 { d.shelf.menu.query.push_char(c) } }
+        shelf_menu_filter(mut d.shelf.menu)
+        return
+    }
+    if d.panel is .Details && d.shelf.detail_filter {
+        for c in safe.chars() { if d.edit.len() < 2048 && c >= 32 { d.edit.push_char(c) } }
+        refresh_shelf(mut d)
+        return
+    }
+    if !editing(d.panel) && !(d.panel is .Context) && !d.filtering { return }
+    for c in safe.chars() {
+        if d.edit.len() >= 4096 { break }
+        if c >= 32 && c != 127 { d.edit.push_char(c) }
+    }
+    after_edit(mut d)
+}
+
+priv fn close_panel(mut d: Desk) needs { std.sys.Fs, std.sys.Env } {
+    if d.panel is .Commands | .Context { restore_menu(mut d); return }
+    if d.filtering {
+        d.filtering = false
+        d.edit.clear()
+        d.options = std.mem.take(mut d.filters)
+        d.selected = 0
+        return
+    }
+    if d.panel is .Path && d.from_files { start_panel(mut d, .Files); return }
+    if !return_shelf(mut d) { d.panel = .Read }
+}
+
+pub fn on_key(mut d: Desk, raw: u32, mods: u8) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let code = raw
+    d.message = ""
+    d.last_click = 0
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    if ctrl && (code == 'c' || code == 'q') { d.quit = true; return }
+    if ctrl && code == 't' {
+        reading_key(mut d, 'T')
+        if d.panel is .Settings { d.filtering = false; settings_list(mut d) }
+        return
+    }
+    if shelf_panel(d.panel) && shelf_input(mut d, code, mods) { return }
+    if ctrl && code == 'l' { start_panel(mut d, .Path); return }
+    if code == terminal.KEY_F1 + 9 && mods & terminal.MOD_SHIFT != 0 { show_menu(mut d, .Context, 0, 0); return }
+    if ctrl && code == 'k' { show_menu(mut d, .Commands, 0, 0); return }
+    if ctrl && code == 'f' { start_panel(mut d, .Find); return }
+    if d.panel is .Read {
+        if !ctrl && mods & terminal.MOD_ALT == 0 { reading_key(mut d, code) }
+        return
+    }
+    if code == terminal.KEY_ESCAPE { close_panel(mut d); return }
+    if d.panel is .Picture | .Cover {
+        if code == terminal.KEY_ENTER { d.viewer = true; d.picture_viewer = d.panel is .Picture }
+        else if code == 'q' { d.quit = true }
+        else { d.panel = .Read }
+        return
+    }
+    if code == terminal.KEY_ENTER { accept(mut d); return }
+    if d.panel is .Context && d.edit.is_empty() {
+        if code == 'j' { code = terminal.KEY_DOWN }
+        if code == 'k' { code = terminal.KEY_UP }
+        if code == '/' { d.panel = .Commands; commands(mut d); return }
+    }
+    if editing(d.panel) || d.panel is .Context || d.filtering {
+        if code == terminal.KEY_BACKSPACE {
+            if !d.edit.is_empty() {
+                let last = d.edit.prev_grapheme(d.edit.len())
+                d.edit = d.edit[0..last].clone()
+                after_edit(mut d)
+            }
+            return
+        }
+        if ctrl && code == 'u' { d.edit.clear(); after_edit(mut d); return }
+        if !ctrl && mods & terminal.MOD_ALT == 0 && code >= 32 && code != 127 && (code < 57344 || code > 63743) {
+            type_text(mut d, std.text.from_scalar(code))
+            return
+        }
+    }
+    if code == 'q' { d.quit = true; return }
+    if code == '?' || code == terminal.KEY_F1 {
+        if d.panel is .Keys { close_panel(mut d) } else { start_panel(mut d, .Keys) }
+        return
+    }
+    if code == ',' { start_panel(mut d, .Settings); return }
+    if code == 's' { start_panel(mut d, .FindAll); return }
+    if code == '/' && (d.panel is .Files | .Notes | .Marks | .Settings | .Contents) { begin_filter(mut d); return }
+    if d.panel is .Settings {
+        if code == terminal.KEY_DELETE && d.selected < d.options.len() && d.options[d.selected].folder {
+            let path = d.options[d.selected].path.clone()
+            watch_folder(mut d, path)
+            return
+        }
+        if d.selected < d.options.len() && d.options[d.selected].id != 8 && d.options[d.selected].id != 9 {
+            if code == terminal.KEY_LEFT || code == '-' { adjust(mut d, false); return }
+            if code == terminal.KEY_RIGHT || code == '+' { adjust(mut d, true); return }
+        }
+    }
+    if d.panel is .Files && code == 'w' { let path = d.dir.clone(); watch_folder(mut d, path); return }
+    if d.panel is .Files && code == terminal.KEY_BACKSPACE {
+        let parent = std.path.parent(d.dir) ?? "/"
+        browse(mut d, parent)
+        return
+    }
+    if d.options.is_empty() { return }
+    let last = d.options.len() - 1
+    let i = d.selected
+    let page = panel_geometry(d).count
+    if code == terminal.KEY_UP || code == 'k' { if i > 0 { d.selected -= 1 } }
+    else if code == terminal.KEY_DOWN || code == 'j' || code == terminal.KEY_TAB { d.selected = std.num.min(i + 1, last) }
+    else if code == terminal.KEY_PAGE_UP { d.selected = i.saturating_sub(page) }
+    else if code == terminal.KEY_PAGE_DOWN { d.selected = std.num.min(i + page, last) }
+    else if code == terminal.KEY_HOME || code == 'g' { d.selected = 0 }
+    else if code == terminal.KEY_END || code == 'G' { d.selected = last }
+    else if (d.panel is .Marks | .Notes) && code == 'a' {
+        accept(mut d)
+        start_panel(mut d, .Note)
+    } else if code == terminal.KEY_DELETE { remove_entry(mut d) }
+}
+
+priv fn context_click(mut d: Desk, zones: Vec<Zone>, x: u64, y: u64) {
+    for z in zones {
+        if x < z.x || x >= z.x + z.w || y < z.y || y >= z.y + z.h { continue }
+        if z.tap is .Item(index) && index < d.options.len() { d.selected = index }
+        if z.tap is .TextRow(row) && row < d.lines.len() && d.panel is .Read {
+            let old = d.selection
+            select_word(mut d, row, x - z.x, false)
+            if d.selection.at.block == old.at.block && d.selection.at.offset >= old.at.offset && d.selection.at.offset < old.end {
+                d.selection = old
+            }
+        }
+    }
+    show_menu(mut d, .Context, x, y)
+}
+
+pub fn tap_at(mut d: Desk, zones: Vec<Zone>, x: u64, y: u64, now: u64) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    d.message = ""
+    if d.panel is .Cover | .Picture {
+        for z in zones {
+            if z.tap is .Shortcut(key) && key == terminal.KEY_ENTER && x >= z.x && x < z.x + z.w && y == z.y {
+                on_key(mut d, key, 0)
+                return
+            }
+        }
+        d.panel = .Read
+        return
+    }
+    for z in zones {
+        if x < z.x || x >= z.x + z.w || y < z.y || y >= z.y + z.h { continue }
+        match z.tap {
+            .Shortcut(k) => on_key(mut d, k, 0),
+            .Section(i) => {
+                if i < d.book.toc.len() { let at = d.book.toc[i].at; go_to(mut d, at, true) }
+            },
+            .TextRow(i) => { if i < d.lines.len() { select_word(mut d, i, x - z.x, false) } },
+            .FigureAt(i) => open_figure(mut d, i),
+            .Item(i) => {
+                if i >= d.options.len() { return }
+                let twice = d.last_click > 0 && now >= d.last_click && now - d.last_click <= 440000000 && d.last_index == i
+                d.selected = i
+                d.last_index = i
+                d.last_click = now
+                if twice || (d.panel is .Settings | .Context | .Commands) { d.last_click = 0; accept(mut d) }
+            },
+        }
+        return
+    }
+    if d.panel is .Context | .Commands { restore_menu(mut d) }
+    else if d.panel is .Read { d.selection = Passage {} }
+}

@@ -1,0 +1,121 @@
+namespace reader
+
+// Hrefs are relative to the referencing document, not the container root.
+// Strip the query/fragment before decoding (%23 can belong to the filename).
+// These paths are ZIP keys only; no filesystem or network resolution.
+priv fn epub_href(base: str, href: str) -> str {
+    if href.is_empty() || href.len() > 4096 { return "" }
+    let end = std.num.min(href.find("#") ?? href.len(), href.find("?") ?? href.len())
+    if end == 0 { return base.clone() }
+    let name = ""
+    if (try std.enc.push_percent_decode(mut name, href[0..end])).is_err() { return "" }
+    if name.contains(":") || name.starts_with("/") || name.contains("\\") { return "" }
+    let dir = std.path.parent(base) ?? ""
+    let key = std.path.normalize(std.path.join(dir, name))
+    if key == ".." || key.starts_with("../") || key.len() > 2048 { return "" }
+    key
+}
+
+priv fn epub_root(data: [u8]) -> str fails { xml.Error } {
+    let scan = epub_scanner(data)
+    while scan.next()? is .Token(t) {
+        if (t.kind is .StartTag | .EmptyTag) && t.named(scan.buffer(), "rootfile") {
+            let path = epub_attr(t, scan.buffer(), "full-path")
+            if !path.is_empty() && path.len() <= 2048 { return path }
+        }
+    }
+    ""
+}
+
+priv struct EpubItem {
+    path: str,
+    html: bool,
+    image: bool,
+}
+
+priv struct EpubRef {
+    id: str,
+    linear: bool,
+}
+
+priv struct EpubPackage {
+    title: str = "",
+    author: str = "",
+    description: str = "",
+    items: Map<str, EpubItem> = Map.new(),
+    spine: Vec<EpubRef> = [],
+    nav: str = "",
+    ncx: str = "",
+    start: str = "",
+    start_fragment: str = "",
+    cover: str = "",
+}
+
+priv fn epub_html(path: str) -> bool {
+    match (std.path.extension(path) ?? "").ascii_lower_str() {
+        "xhtml" | "html" | "htm" | "xht" => true,
+        _ => false,
+    }
+}
+
+priv fn epub_package(path: str, data: [u8]) -> EpubPackage fails { xml.Error } {
+    let pkg = EpubPackage {}
+    let scan = epub_scanner(data)
+    let cover_id = ""
+    let fallback_image = ""
+    let toc_id = ""
+    let in_spine = false
+    while scan.next()? is .Token(t) {
+        let buf = scan.buffer()
+        if t.kind is .EndTag && t.named(buf, "spine") { in_spine = false }
+        if !(t.kind is .StartTag | .EmptyTag) { continue }
+        if t.named(buf, "item") {
+            if pkg.items.len() >= 16_384 { fail xml.Error.TooLarge { at: t.start, cap: 16_384 } }
+            let id = epub_attr(t, buf, "id")
+            let href = epub_attr(t, buf, "href")
+            let key = epub_href(path, href)
+            if id.is_empty() || key.is_empty() { continue }
+            let props = epub_attr(t, buf, "properties")
+            let mime = epub_attr(t, buf, "media-type")
+            if epub_has(props, "nav") { pkg.nav = key.clone() }
+            if mime == "application/x-dtbncx+xml" { pkg.ncx = key.clone() }
+            if epub_has(props, "cover-image") { pkg.cover = key.clone() }
+            if mime.starts_with("image/") && (id.eq_ignore_ascii_case("cover") || key.ascii_lower_str().contains("cover.")) {
+                fallback_image = key.clone()
+            }
+            let html = mime == "application/xhtml+xml" || mime == "text/html" || mime == "application/xml" || epub_html(key)
+            pkg.items.insert(id, EpubItem { path: key, html, image: mime.starts_with("image/") })
+        } else if t.named(buf, "spine") {
+            in_spine = t.kind is .StartTag
+            toc_id = epub_attr(t, buf, "toc")
+        } else if in_spine && t.named(buf, "itemref") {
+            if pkg.spine.len() >= 8192 { fail xml.Error.TooLarge { at: t.start, cap: 8192 } }
+            let id = epub_attr(t, buf, "idref")
+            pkg.spine.push(EpubRef { id, linear: epub_attr(t, buf, "linear") != "no" })
+        } else if t.named(buf, "meta") && epub_attr(t, buf, "name") == "cover" {
+            cover_id = epub_attr(t, buf, "content")
+        } else if t.named(buf, "reference") {
+            let kind = epub_attr(t, buf, "type")
+            let href = epub_attr(t, buf, "href")
+            let key = epub_href(path, href)
+            if kind == "cover" && pkg.cover.is_empty() { pkg.cover = key }
+            else if kind == "text" { pkg.start = key; pkg.start_fragment = epub_fragment(href) }
+        } else if t.kind is .StartTag && t.named(buf, "title") && pkg.title.is_empty() {
+            let title = book_short(epub_inside(mut scan, true)?, 512)
+            if !book_weak_title(title) { pkg.title = title }
+        } else if t.kind is .StartTag && t.named(buf, "creator") && pkg.author.len() < 512 {
+            let by = epub_inside(mut scan, true)?
+            if !book_unknown(by) {
+                if !pkg.author.is_empty() { pkg.author.push(", ") }
+                pkg.author.push(book_short(by, 512))
+            }
+        } else if t.kind is .StartTag && t.named(buf, "description") && pkg.description.is_empty() {
+            pkg.description = epub_description(epub_inside(mut scan, true)?)
+        }
+    }
+    if pkg.items.get_view(cover_id) is .Some(cover) { pkg.cover = cover.path.clone() }
+    if pkg.items.get_view(toc_id) is .Some(toc) { pkg.ncx = toc.path.clone() }
+    if pkg.cover.is_empty() { pkg.cover = fallback_image }
+    pkg
+}
+

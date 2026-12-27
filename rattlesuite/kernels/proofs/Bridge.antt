@@ -1,0 +1,28 @@
+-- Relate the library's option-valued specification to the shared byte index.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Bytes use IsFirstPlace, Lacks
+from Rattle.kernels.crate.proofs.Facts use scan_law
+from Rattle.kernels.specs use first
+from native.List use get_elem?-eq-none, length
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- A prefix with no hits cannot include the first matching index.
+clear : (xs : List ℕ) (n stop : ℕ) → stop ≤ length xs → Lacks xs n 0 stop → stop ≤ first xs n
+clear xs n stop fits absent =
+    let cases : (stop ≤ first xs n) ⊎ (first xs n < stop) = omega in
+    elim cases [
+      | inl ok ↦ ok
+      | inr earlier ↦ absurd (absent (first xs n) omega earlier
+          (((scan_law xs n).1 (first xs n) omega omega).1 refl))
+    ]
+
+pub from_place : (xs : List ℕ) (n : ℕ) (place : Option ℕ)
+    → IsFirstPlace xs n 0 place
+    → (elim place [ some i ↦ i | none ↦ length xs ]) ≡ first xs n
+from_place xs n none absent = omega only (clear xs n (length xs) omega absent, (scan_law xs n).0)
+from_place xs n (some i) found =
+    let inside : i < length xs = grind_qf only (found.1, get_elem?-eq-none xs {n = i}) in
+    ((scan_law xs n).1 i (clear xs n i omega found.2) inside).0 found.1

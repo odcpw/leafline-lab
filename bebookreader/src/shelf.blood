@@ -1,0 +1,296 @@
+namespace reader
+
+/// A plain bookmark, highlight and note can all share one byte position.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Mark {
+    at: Spot,
+    label: str,
+    note: str = "",
+    end: u64 = 0,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Volume {
+    path: str,
+    title: str,
+    author: str,
+    at: Spot,
+    percent: u64,
+    marks: Vec<Mark> = [],
+    hidden: bool = false,
+    finished: bool = false,
+    added: u64 = 0,
+    digest: str = "",
+    stamp: str = "",
+    thumb: str = "",
+    start: Spot = Spot {},
+}
+
+pub struct Library {
+    books: Vec<Volume> = [],
+    palette: u64 = 0,
+    width: u64 = 72,
+    typeset: Typeset = Typeset {},
+    roots: Vec<str> = [],
+    catalogue: bool = true,
+    grid: bool = true,
+    focus: bool = false,
+    warning: str = "",
+    // Exact bytes last loaded or successfully saved; None means no file.
+    priv snapshot: Option<str> = .None,
+}
+
+priv const SHELF_LIMIT: u64 = 16 * 1024 * 1024
+
+// Require a complete, known format on disk. An unreadable shelf must never be
+// mistaken for an empty one on exit. The warning and snapshot stay in memory.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ShelfFile {
+    version: u64,
+    books: Vec<Volume>,
+    palette: u64,
+    width: u64,
+    typeset: Typeset = Typeset {},
+    roots: Vec<str> = [],
+    catalogue: bool = true,
+    grid: bool = true,
+    focus: bool = false,
+}
+
+priv fn shelf_dir() -> Option<str> needs { std.sys.Env } {
+    let xdg = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if std.path.is_abs(xdg) { return .Some(std.path.join(xdg, "bebookreader")) }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !std.path.is_abs(home) { return .None }
+    .Some(std.path.join(home, ".local/share/bebookreader"))
+}
+
+priv fn valid_shelf(books: Vec<Volume>, roots: Vec<str>) -> bool {
+    for vol in books {
+        if !std.path.is_abs(vol.path) || vol.path.contains("\0") || vol.percent > 100 {
+            return false
+        }
+    }
+    for root in roots {
+        if !std.path.is_abs(root) || root.contains("\0") { return false }
+    }
+    true
+}
+
+priv fn shelf_snapshot(path: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, SHELF_LIMIT) catch {
+        e => {
+            if e.kind is .NotFound { return .None }
+            fail e
+        }
+    }
+    .Some(std.bytes.Bytes.into_str(move raw)?)
+}
+
+pub fn load_library() -> Library needs { std.sys.Fs, std.sys.Env } {
+    let .Some(dir) = shelf_dir() else {
+        return Library { warning: "Set XDG_DATA_HOME or HOME to save your library." }
+    }
+    let path = std.path.join(dir, "library.json")
+    let snapshot = shelf_snapshot(path) ?? return Library { warning: "Cannot read library.json (16 MiB limit). Saving disabled." }
+    let .Some(text) = snapshot else { return Library {} }
+    let data = std.json.decode<ShelfFile>(text) ?? return Library { warning: "Invalid library.json. Saving disabled." }
+    let ShelfFile { version, books, palette, width, typeset, roots, catalogue, grid, focus } = move data
+    if version != 1 {
+        return Library { warning: "Unsupported library.json version. Saving disabled." }
+    }
+    if !valid_shelf(books, roots) {
+        return Library { warning: "Invalid book or folder in library.json. Saving disabled." }
+    }
+    // Older shelves only recorded last-opened order. Give those entries a
+    // stable initial rank; their digest is backfilled on first open or scan.
+    let n = books.len()
+    for i in 0..n {
+        if books[i].added == 0 { books[i].added = n - i }
+    }
+    roots.sort()
+    roots.dedup()
+    Library { books, palette, width, typeset, roots, catalogue, grid, focus, snapshot: .Some(move text) }
+}
+
+pub fn save_library(mut lib: Library) -> bool needs { std.sys.Fs, std.sys.Env } {
+    if !lib.warning.is_empty() || !valid_shelf(lib.books, lib.roots) { return false }
+    let .Some(dir) = shelf_dir() else { return false }
+    let path = std.path.join(dir, "library.json")
+    let data = ShelfFile {
+        version: 1, books: lib.books.clone(), palette: lib.palette, width: lib.width,
+        typeset: lib.typeset, roots: lib.roots.clone(), catalogue: lib.catalogue,
+        grid: lib.grid, focus: lib.focus,
+    }
+    let text = std.json.encode(data)
+    if text.len() > SHELF_LIMIT { return false }
+    std.sys.Fs.make_dir_all(dir) ?? return false
+    // Optimistic check, not a lock: refuse even a same-size edit by another reader.
+    let current = shelf_snapshot(path) ?? return false
+    if current != lib.snapshot {
+        lib.warning = "Library changed on disk. Reopen the reader before saving."
+        return false
+    }
+    // std.sys.write_text uses Fs.write (synced sibling temp + atomic rename,
+    // mode 0600 for a new file on POSIX).
+    std.sys.write_text(path, text) ?? return false
+    lib.snapshot = .Some(move text)
+    publish_progress(std.path.join(dir, "progress.json"), lib.books)
+}
+
+pub fn shown_percent(v: Volume) -> u64 {
+    if v.finished { 100 } else { v.percent }
+}
+
+pub fn first_visible(lib: Library) -> str {
+    for v in lib.books {
+        if !v.hidden { return v.path.clone() }
+    }
+    ""
+}
+
+// A derived export for catalogue clients, not an alternative source of truth.
+// Sort by path so merely opening a different book doesn't rewrite it.
+priv fn publish_progress(path: str, books: Vec<Volume>) -> bool needs { std.sys.Fs } {
+    let rows: Vec<(str, u64)> = []
+    for v in books {
+        if !v.hidden && std.path.is_abs(v.path) {
+            rows.push((v.path.clone(), shown_percent(v)))
+        }
+    }
+    rows.sort()
+    let entries: Map<str, u64> = []
+    for row in move rows {
+        let (name, percent) = move row
+        entries.insert(move name, percent)
+    }
+    let text = std.json.encode(entries)
+    if (try std.sys.Fs.stat(path)) is .Ok(st) && st.kind is .File
+        && st.mode & 63 == 0 && st.len == text.len() {
+        let previous = shelf_snapshot(path) ?? .None
+        if previous is .Some(old) && old == text { return true }
+    }
+    // Always stage with 0600, including when replacing an older public file.
+    let file = std.sys.AtomicFile.create(path, 384) ?? return false
+    if (try std.sys.AtomicFile.write_all(file, text)) is .Err(_) {
+        std.sys.AtomicFile.abort(move file)
+        return false
+    }
+    std.sys.AtomicFile.commit(move file) ?? return false
+    true
+}
+
+pub fn file_stamp(path: str) -> str needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) ?? return ""
+    if !(st.kind is .File) || st.modified.ns < 0 { return "" }
+    "v2:${st.len}-${st.modified.ns}"
+}
+
+priv fn shelf_missing(path: str) -> bool needs { std.sys.Fs } {
+    // Permission errors and unavailable mounts are not proof of a move.
+    match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) {
+        .Err(e) => e.kind is .NotFound,
+        .Ok(_) => false,
+    }
+}
+
+priv fn same_book(books: Vec<Volume>, path: str, digest: str) -> Option<u64> {
+    // A replaced file can have multiple histories. Prefer a proven match
+    // before adopting a path-only record from a pre-fingerprint library.
+    let legacy: Option<u64> = .None
+    for i in 0..books.len() {
+        if books[i].path != path { continue }
+        if books[i].digest == digest { return .Some(i) }
+        if books[i].digest.is_empty() { legacy = .Some(i) }
+    }
+    legacy
+}
+
+priv fn moved_book(books: Vec<Volume>, path: str, digest: str) -> Option<u64> needs { std.sys.Fs } {
+    if digest.is_empty() { return .None }
+    // Keep the bundled sample separate from a user's copy of the same EPUB.
+    let sample: str = "/assets/the-wind-in-the-willows.epub"
+    for i in 0..books.len() {
+        if books[i].digest != digest || books[i].path == path { continue }
+        if books[i].path.ends_with(sample) != path.ends_with(sample) { continue }
+        if shelf_missing(books[i].path) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn next_added(books: Vec<Volume>) -> u64 {
+    let last: u64 = 0
+    for v in books { last = std.num.max(last, v.added) }
+    last.saturating_add(1)
+}
+
+// Indexing a directory must not change the active book or any grid indices.
+// Only an explicit open promotes a row, leaving all other rows in their order.
+priv fn place_volume(mut lib: Library, index: u64, path: str, book: Book, move digest: str, opening: bool) -> u64 {
+    let start = Spot { chapter: book.start, block: book.start_block, offset: book.start_offset }
+    if index == lib.books.len() {
+        let added = next_added(lib.books)
+        lib.books.push(Volume {
+            path: path.clone(), title: book.title.clone(), author: book.author.clone(),
+            at: start, start, percent: 0, added, digest: move digest,
+        })
+    } else {
+        lib.books[index].path = path.clone()
+        lib.books[index].title = book.title.clone()
+        lib.books[index].author = book.author.clone()
+        lib.books[index].start = start
+        lib.books[index].digest = move digest
+    }
+    // Keep historical annotations private when a path is reused. A later
+    // explicit open of the original content can revive that exact record.
+    for j in 0..lib.books.len() {
+        if j != index && lib.books[j].path == path { lib.books[j].hidden = true }
+    }
+    if !opening { return index }
+    lib.books[index].hidden = false
+    let i = index
+    while i > 0 {
+        lib.books.swap(i, i - 1)
+        i -= 1
+    }
+    0
+}
+
+/// Pure path-based entry point for an already indexed book or in-memory desk.
+pub fn open_volume(mut lib: Library, path: str, book: Book) {
+    let digest = book_fingerprint(book)
+    let i = same_book(lib.books, path, digest) ?? lib.books.len()
+    let _ = place_volume(mut lib, i, path, book, move digest, true)
+}
+
+pub fn index_volume(mut lib: Library, path: str, book: Book, thumb: str, opening: bool) -> u64 needs { std.sys.Fs } {
+    let digest = file_fingerprint(path, book)
+    let found = same_book(lib.books, path, digest) ?? moved_book(lib.books, path, digest) ?? lib.books.len()
+    let i = place_volume(mut lib, found, path, book, move digest, opening)
+    lib.books[i].stamp = file_stamp(path)
+    if !thumb.is_empty() { lib.books[i].thumb = thumb.clone() }
+    i
+}
+
+priv fn mark_order(mark: Mark) -> (u64, u64, u64, bool) {
+    (mark.at.chapter, mark.at.block, mark.at.offset, !mark.note.is_empty())
+}
+
+priv fn add_mark(mut vol: Volume, move mark: Mark) {
+    let key = mark_order(mark)
+    let i = vol.marks.find_index { m => std.Ord.cmp(key, mark_order(m)) is .Less } ?? vol.marks.len()
+    vol.marks.insert(i, move mark) ?? ()
+}
+
+pub fn toggle_mark(mut vol: Volume, at: Spot, label: str) -> bool {
+    let index = vol.marks.find_index { m => m.at == at && m.note.is_empty() && m.end == 0 }
+    if index is .Some(i) {
+        let _ = vol.marks.try_remove(i)
+        return false
+    }
+    add_mark(mut vol, Mark { at, label: label.clone() })
+    true
+}

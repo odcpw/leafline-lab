@@ -1,0 +1,146 @@
+namespace reader
+
+priv const ART_BYTES: u64 = 8 * 1024 * 1024
+priv const ART_CAPS: image.Caps = image.Caps { max_pixels: 64 * 1024 * 1024 / 4 }
+
+/// Keep the encoded source, not a full-sized RGBA raster, between views.
+pub struct Jacket {
+    width: u32 = 0,
+    height: u32 = 0,
+    source: Vec<u8> = [],
+    priv thumb: image.Image = image.Image { w: 0, h: 0, pixels: [] },
+}
+
+/// Bound each axis independently, never enlarging the source.
+priv fn picture_size(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    if w <= max_w && h <= max_h { return (w, h) }
+    if w * max_h >= max_w * h {
+        (max_w, std.num.max(1, (max_w * h + w / 2) / w))
+    } else {
+        (std.num.max(1, (max_h * w + h / 2) / h), max_h)
+    }
+}
+
+/// JPEG can perform most of the reduction in the decoder, in eighths.
+priv fn raster_pixels(bytes: [u8], header: image.Header, w: u32, h: u32) -> image.Image fails { image.Error } {
+    let source = if header.format == .Jpeg {
+        let ratio = std.num.max(header.w, header.h) / std.num.max(w, h)
+        let scale: u32 = if ratio >= 8 { 1 } else if ratio >= 4 { 2 } else if ratio >= 2 { 4 } else { 8 }
+        image.jpeg_decode_with(bytes, ART_CAPS, image.JpegOptions { scale })?
+    } else {
+        image.decode(bytes, ART_CAPS)?
+    }
+    if source.w == w && source.h == h { source } else { image.resize(source, w, h)? }
+}
+
+priv fn new_jacket(bytes: [u8], width: u32, height: u32, move thumb: image.Image) -> Jacket {
+    let source: Vec<u8> = Vec.with_capacity(bytes.len())
+    source.push_bytes(bytes)
+    Jacket { width, height, source: move source, thumb: move thumb }
+}
+
+priv fn decode_jacket(bytes: [u8]) -> Jacket fails { image.Error } {
+    let header = image.inspect(bytes, ART_CAPS)?
+    if header.w > 8192 || header.h > 8192 { return Jacket {} }
+    let (w, h) = picture_size(header.w, header.h, 160, 160)
+    new_jacket(bytes, header.w, header.h, raster_pixels(bytes, header, w, h)?)
+}
+
+/// Decode a small raster for half-block redraws. `artwork` also accepts SVG.
+pub fn make_jacket(bytes: [u8]) -> Jacket {
+    if bytes.len() == 0 || bytes.len() > ART_BYTES { return Jacket {} }
+    decode_jacket(bytes) ?? Jacket {}
+}
+
+pub fn artwork(bytes: [u8]) -> Jacket needs { SystemFonts } {
+    let art = make_jacket(bytes)
+    if art.width > 0 { return art }
+    let (width, height) = vector_size(bytes)
+    if width == 0 { return Jacket {} }
+    let (w, h) = picture_size(width, height, 160, 160)
+    let thumb = vector_pixels(bytes, w, h) ?? return Jacket {}
+    new_jacket(bytes, width, height, move thumb)
+}
+
+/// Probe dimensions without allocating the full raster or decoding data URLs.
+pub fn artwork_dimensions(bytes: [u8]) -> (u64, u64) {
+    if bytes.len() == 0 || bytes.len() > ART_BYTES { return (0, 0) }
+    if image.probe(bytes, ART_CAPS) is .Some(header) {
+        if header.w > 8192 || header.h > 8192 { return (0, 0) }
+        return (header.w.to_u64(), header.h.to_u64())
+    }
+    let (w, h) = vector_size(bytes)
+    (w.to_u64(), h.to_u64())
+}
+
+priv fn picture_png(bytes: [u8], max_w: u32, max_h: u32) -> Vec<u8> needs { SystemFonts } {
+    if bytes.len() == 0 || bytes.len() > ART_BYTES { return [] }
+    let pixels = if image.probe(bytes, ART_CAPS) is .Some(header) {
+        if header.w > 8192 || header.h > 8192 { return [] }
+        let (w, h) = picture_size(header.w, header.h, max_w, max_h)
+        raster_pixels(bytes, header, w, h) ?? return []
+    } else {
+        let (width, height) = vector_size(bytes)
+        if width == 0 { return [] }
+        let (w, h) = picture_size(width, height, std.num.min(2400, max_w), std.num.min(2400, max_h))
+        vector_pixels(bytes, w, h) ?? return []
+    }
+    image.png_encode(pixels) ?? []
+}
+
+priv fn preview_png(art: Jacket, max_w: u32, max_h: u32) -> Vec<u8> needs { SystemFonts } {
+    if art.width == 0 || art.height == 0 { return [] }
+    let (w, h) = picture_size(art.width, art.height, max_w, max_h)
+    if w == art.thumb.w && h == art.thumb.h { return image.png_encode(art.thumb) ?? [] }
+    picture_png(art.source, max_w, max_h)
+}
+
+/// Cache only the shelf thumbnail on disk. Modal and desktop exports are lazy.
+pub fn jacket_png(art: Jacket) -> Vec<u8> needs { SystemFonts } { preview_png(art, 170, 260) }
+
+/// Natural raster dimensions, or a vector rendering up to 2,400 px per side.
+pub fn desktop_png(bytes: [u8]) -> Vec<u8> needs { SystemFonts } { picture_png(bytes, 8192, 8192) }
+
+/// One column spans a pixel, one row spans two. Round only the unconstrained axis.
+priv fn jacket_cells(art: Jacket, width: u64, height: u64) -> (u64, u64) {
+    let w = 2 * art.width.to_u64()
+    let h = art.height.to_u64()
+    if width * h <= height * w {
+        (width, std.num.max(1, (width * h + w / 2) / w))
+    } else {
+        (std.num.max(1, (height * w + h / 2) / h), height)
+    }
+}
+
+priv fn jacket_color(rgba: [u8], at: u64) -> terminal.Color {
+    terminal.rgb(rgba[at], rgba[at + 1], rgba[at + 2])
+}
+
+/// Fit within the allotted cells; leave any margins to the surrounding panel.
+pub fn paint_jacket(mut grid: terminal.Grid, art: Jacket, x: u64, y: u64, width: u64, height: u64) -> bool {
+    if art.width == 0 || art.height == 0 || width == 0 || height == 0 { return false }
+    if x >= grid.cols || y >= grid.rows { return false }
+    let w = std.num.min(width, grid.cols - x)
+    let h = std.num.min(height, grid.rows - y)
+    let (cols, rows) = jacket_cells(art, w, h)
+    let left = x + (w - cols) / 2
+    let top = y + (h - rows) / 2
+    let area = terminal.rect(left, top, cols, rows)
+    if terminal.rect_empty(terminal.rect_intersect(area, grid.clip)) { return false }
+
+    // Lanczos filters premultiplied channels. Add a paper matte only at display
+    // time so transparent pixels cannot bleed hidden RGB into the cover or PNG.
+    let .Ok(scaled) = try image.resize(art.thumb, cols.to_u32(), (rows * 2).to_u32()) else { return false }
+    let .Ok(paper) = try image.flatten_rgba(scaled, 0xffffff) else { return false }
+    let upper_half = std.text.Char(0x2580) // ▀
+    let stride = cols * 4
+    for row in 0..rows {
+        for col in 0..cols {
+            let at = row * 2 * stride + col * 4
+            let fg = jacket_color(paper.pixels, at)
+            let bg = jacket_color(paper.pixels, at + stride)
+            terminal.put_char(mut grid, left + col, top + row, upper_half, terminal.style_fg_bg(fg, bg))
+        }
+    }
+    true
+}

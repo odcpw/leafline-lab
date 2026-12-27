@@ -1,0 +1,109 @@
+namespace reader
+
+priv struct EpubLabel {
+    title: str,
+    fragment: str,
+}
+
+priv struct EpubNav {
+    labels: Map<str, Vec<EpubLabel>> = Map.new(),
+    start: str = "",
+    start_fragment: str = "",
+}
+
+priv fn epub_fragment(href: str) -> str {
+    if href.len() > 4096 { return "" }
+    let .Ok(hash) = try href.find("#") else { return "" }
+    let fragment = ""
+    if (try std.enc.push_percent_decode(mut fragment, href[hash + 1..href.len()])).is_err() { return "" }
+    fragment
+}
+
+priv struct EpubPoint {
+    title: str = "",
+    href: str = "",
+}
+
+// An NCX navPoint can contain other points, and its label and target can
+// appear in either order. Preserve preorder, not the order of closing tags.
+priv fn epub_nav(path: str, data: [u8]) -> EpubNav fails { xml.Error } {
+    let nav = EpubNav {}
+    let scan = epub_scanner(data)
+    let in_toc = false
+    let landmarks = false
+    let points: Vec<EpubPoint> = []
+    let parents: Vec<u64> = []
+    while scan.next()? is .Token(t) {
+        let buf = scan.buffer()
+        if t.kind is .EndTag {
+            if t.named(buf, "nav") { in_toc = false; landmarks = false }
+            if t.named(buf, "navPoint") { let _ = parents.try_pop() }
+            continue
+        }
+        if !(t.kind is .StartTag | .EmptyTag) { continue }
+        if points.len() >= 16_384 { break }
+        if t.named(buf, "nav") {
+            let kind = epub_attr(t, buf, "type")
+            in_toc = kind.is_empty() || epub_has(kind, "toc")
+            landmarks = epub_has(kind, "landmarks")
+        } else if t.named(buf, "a") {
+            let href = epub_attr(t, buf, "href")
+            if landmarks && epub_has(epub_attr(t, buf, "type"), "bodymatter") {
+                let key = epub_href(path, href)
+                if !key.is_empty() {
+                    nav.start = key
+                    nav.start_fragment = epub_fragment(href)
+                }
+            } else if in_toc && t.kind is .StartTag {
+                let title = book_short(epub_inside(mut scan, true)?, 512)
+                points.push(EpubPoint { title, href })
+            }
+        } else if t.named(buf, "navPoint") && t.kind is .StartTag {
+            parents.push(points.len())
+            points.push(EpubPoint {})
+        } else if !parents.is_empty() {
+            let at = parents[parents.len() - 1]
+            if t.named(buf, "navLabel") && t.kind is .StartTag {
+                points[at].title = book_short(epub_inside(mut scan, true)?, 512)
+            } else if t.named(buf, "content") {
+                points[at].href = epub_attr(t, buf, "src")
+            }
+        }
+    }
+    for p in points {
+        let key = epub_href(path, p.href)
+        if !key.is_empty() && !p.title.is_empty() {
+            nav.labels.push_entry(key, EpubLabel { title: p.title.clone(), fragment: epub_fragment(p.href) })
+        }
+    }
+    nav
+}
+
+priv fn epub_location(page: EpubPage, chapter: u64, fragment: str) -> Spot {
+    let at = page.anchors.lookup(fragment) ?? Spot {}
+    if at.block >= page.blocks.len() {
+        let last = page.blocks.len() - 1
+        return Spot { chapter, block: last, offset: page.blocks[last].len() }
+    }
+    Spot { chapter, block: at.block, offset: at.offset }
+}
+
+// Resolve links while this document's anchor map is live. Multiple labels
+// may share a destination. Every otherwise unlisted chapter gets one entry.
+priv fn epub_destinations(mut book: Book, nav: EpubNav, key: str, page: EpubPage, title: str) {
+    let chapter = book.chapters.len()
+    if nav.labels.get_view(key) is .Some(labels) {
+        for label in labels.view_of() {
+            let at = epub_location(page, chapter, label.fragment)
+            book.toc.push(Destination { title: label.title.clone(), at })
+        }
+    } else {
+        book.toc.push(Destination { title: title.clone(), at: Spot { chapter } })
+    }
+}
+
+priv fn epub_order(a: Spot, b: Spot) -> Ordering {
+    if a.chapter != b.chapter { return a.chapter.cmp(b.chapter) }
+    if a.block != b.block { return a.block.cmp(b.block) }
+    a.offset.cmp(b.offset)
+}

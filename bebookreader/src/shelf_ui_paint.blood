@@ -1,0 +1,224 @@
+namespace reader
+
+priv struct ShelfArea {
+    x: u64 = 0, y: u64 = 0, w: u64 = 0, h: u64 = 0, inset: u64 = 1,
+    grid: bool = false, cols: u64 = 1, cw: u64 = 1, ch: u64 = 1,
+    first: u64 = 0, count: u64 = 1,
+}
+
+// Layout is shared by navigation, thumbnail preloading, paint and hit testing.
+priv fn shelf_area(d: Desk) -> ShelfArea {
+    let w = d.layout.cols
+    let h = d.layout.rows
+    if w < 24 || h < 8 { return ShelfArea {} }
+    let details = shelf_base(d) is .Details
+    if details && w >= 88 && h >= 22 {
+        w = std.num.min<u64>(83, w - 8)
+        h = std.num.min<u64>(33, h - 4)
+    }
+    let n = d.options.len()
+    let inset: u64 = if w >= 46 { 3 } else { 1 }
+    let width = w - 2 * inset
+    let grid = !details && d.lib.grid && w >= 36 && h >= 14 && n > 0
+    let cols = if grid { std.num.clamp<u64>(width / 25, 1, 7) } else { 1u64 }
+    let rows = if grid { std.num.clamp<u64>((h - 7) / 11, 1, 5) }
+        else if h >= 15 { (h - 7) / 2 } else { h - 7 }
+    let ch = if grid { std.num.min<u64>((h - 7) / rows, 16) } else if h >= 15 { 2u64 } else { 1u64 }
+    let first = list_first((n + cols - 1) / cols, d.selected / cols, rows) * cols
+    ShelfArea { x: (d.layout.cols - w) / 2, y: (d.layout.rows - h) / 2, w, h, inset,
+        grid, cols, cw: width / cols, ch, first, count: rows * cols }
+}
+
+pub fn shelf_visible(d: Desk) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    if !shelf_panel(d.panel) { return move ids }
+    let a = shelf_area(d)
+    if a.grid {
+        for i in a.first..std.num.min(a.first + a.count, d.options.len()) { ids.push(d.options[i].id) }
+    }
+    ids
+}
+
+priv fn shelf_menu_area(d: Desk) -> ShelfArea {
+    let menu: view ShelfMenu = d.shelf.menu
+    let wanted = cells(menu.title) + 8
+    for item in menu.commands { wanted = std.num.max(wanted, cells(item.label) + cells(item.key) + 9) }
+    let width = std.num.clamp<u64>(wanted, if menu.palette { 48 } else { 32 }, 70)
+    let cols = d.layout.cols
+    let rows = d.layout.rows
+    if cols < 24 || rows < 8 { return ShelfArea {} }
+    let w = if cols <= 68 || cols < width + 12 { cols } else { width }
+    let h = std.num.min(rows, std.num.clamp<u64>(menu.filtered.len(), 1, 15) + 2)
+    let (x, y) = menu.anchor ?? ((cols - w) / 2, (rows - h) / 2)
+    let count = h - 2
+    let first = std.num.max(menu.cursor + 1, count) - count
+    ShelfArea { x: std.num.min(x, cols - w), y: std.num.min(y, rows - h), w, h, first, count }
+}
+
+priv fn paint_shelf_menu(mut g: terminal.Grid, mut zones: Vec<Zone>, d: Desk, p: Paper) {
+    zones.clear()
+    let menu: view ShelfMenu = d.shelf.menu
+    let a = shelf_menu_area(d)
+    let left = a.x + 1
+    let width = a.w - 2
+    stripe(mut g, a.x, a.y, a.w, a.h, p.text())
+    let title = if menu.palette { "⌕  ${ui.tokens.fit(menu.query, width - 4, .Left)}▏" } else { menu.title.clone() }
+    let end = if !menu.palette { "Esc" } else if cells(menu.title) + cells(title) < width { menu.title.clone() } else { "" }
+    write_at(mut g, left, a.y, width - cells(end), title, p.label())
+    write_at(mut g, left + width - cells(end), a.y, cells(end), end, p.label())
+    if menu.filtered.is_empty() { write_at(mut g, left, a.y + 1, width, "No matching actions", p.subtle()) }
+    for i in a.first..std.num.min(menu.filtered.len(), a.first + a.count) {
+        let row = a.y + 1 + i - a.first
+        let item: view ShelfCommand = menu.commands[menu.filtered[i]]
+        let active = i == menu.cursor
+        let ink = if active { p.selected_row() } else { p.text() }
+        if active {
+            stripe(mut g, a.x, row, a.w, 1, ink)
+            write_at(mut g, left, row, 1, "▌", ink)
+        }
+        let hint = cells(item.key)
+        write_at(mut g, left + 2, row, width - hint - 3, item.label, ink)
+        write_at(mut g, left + width - hint, row, hint, item.key, ink)
+        zone(mut zones, a.x, row, a.w, 1, .Item(i))
+    }
+    let last = a.y + a.h - 1
+    let footer = if menu.palette { "↵ Select   Esc Close" } else { "/ Filter   ↵ Select" }
+    let count = if menu.filtered.is_empty() { "" } else { "${menu.cursor + 1}/${menu.filtered.len()}" }
+    write_at(mut g, left, last, width - cells(count) - 1, footer, p.subtle())
+    write_at(mut g, left + width - cells(count), last, cells(count), count, p.subtle())
+}
+
+priv fn shelf_initials(mut g: terminal.Grid, title: str, x: u64, y: u64, w: u64, h: u64, paper: Paper) {
+    let mid = x + w / 2
+    let n = std.num.min(h, (w - 2) / 2)
+    stripe(mut g, mid - n, y, 2 * n, h, paper.text())
+    for line in 0..h { write_at(mut g, mid - n, y + line, 1, "│", paper.label()) }
+    let initials = ""
+    let at: u64 = 0
+    for _ in 0..2 {
+        let (start, end) = std.text.next_word(title, at)
+        if start == end { break }
+        initials.push(title[start..title.next_grapheme(start)])
+        at = end
+    }
+    write_at(mut g, mid - 1, y + h / 2, n, initials, paper.label())
+}
+
+priv fn shelf_grid(mut g: terminal.Grid, mut images: Images, mut zones: Vec<Zone>, d: Desk, paper: Paper, a: ShelfArea) needs { SystemFonts } {
+    let p = paper.as_panel()
+    for i in a.first..std.num.min(a.first + a.count, d.options.len()) {
+        let id = d.options[i].id
+        if id >= d.lib.books.len() { continue }
+        let v: view Volume = d.lib.books[id]
+        let slot = i - a.first
+        let x = a.inset + slot % a.cols * a.cw
+        let y = 5 + slot / a.cols * a.ch
+        let w = a.cw - 3
+        let h = a.ch - 4
+        let chosen = d.shelf.chosen.contains(id)
+        let selected = chosen || d.selected == i
+        let tile = if selected { Paper { bg: p.selected, ..p } } else { p }
+        if selected {
+            stripe(mut g, x, y, a.cw - 1, a.ch, p.selected_row())
+            write_at(mut g, x, y, 1, if chosen { "✓" } else { "▌" }, p.selected_row())
+        }
+        zone(mut zones, x, y, a.cw - 1, a.ch, .Item(i))
+        let drawn = false
+        if d.native && !p.mono && !v.thumb.is_empty() && d.thumbs.get_view(v.thumb) is .Some(art) {
+            drawn = show_tile(mut g, mut images, art, 0x130000 + slot.to_u32(), v.thumb, x + 1, y, w, h, tile)
+        }
+        if !drawn { shelf_initials(mut g, v.title, x + 1, y, w, h, paper) }
+        write_at(mut g, x + 1, y + h, w, v.title, if selected { p.selected_row() } else { tile.heading() })
+        write_at(mut g, x + 1, y + h + 1, w, shelf_author(v), tile.subtle())
+        let pct = shown_percent(v)
+        let progress = if pct == 100 { "Finished" } else if pct == 0 { "Unread" } else { "$pct%" }
+        let bars = w - 10
+        let read = bars * std.num.min<u64>(100, pct) / 100
+        write_at(mut g, x + 1, y + h + 2, 8, progress, tile.label())
+        write_at(mut g, x + 10, y + h + 2, read, std.text.repeat("━", read), tile.label())
+        write_at(mut g, x + 10 + read, y + h + 2, bars - read, std.text.repeat("─", bars - read), tile.subtle())
+    }
+}
+
+priv fn shelf_list(mut g: terminal.Grid, mut zones: Vec<Zone>, d: Desk, p: Paper, a: ShelfArea) {
+    let x = a.x + std.num.max<u64>(2, a.inset)
+    let w = a.x + a.w - a.inset - x
+    let details = shelf_base(d) is .Details
+    for i in a.first..std.num.min(a.first + a.count, d.options.len()) {
+        let row = a.y + 5 + (i - a.first) * a.ch
+        let option: view Choice = d.options[i]
+        let chosen = !details && d.shelf.chosen.contains(option.id)
+        let active = chosen || i == d.selected
+        let ink = if active { p.selected_row() } else { p.text() }
+        if active {
+            stripe(mut g, a.x + 1, row, a.w - 2, a.ch, ink)
+            write_at(mut g, a.x + 1, row, 1, if chosen { "✓" } else { "▌" }, ink)
+        }
+        let inline = if a.ch == 1 && (w >= 48 || details) { std.num.min(w / 2, cells(option.hint) + 2) } else { 0u64 }
+        write_at(mut g, x, row, w - inline, option.label, ink)
+        let hint_ink = if active { ink } else { p.subtle() }
+        if a.ch == 2 { write_at(mut g, x, row + 1, w, option.hint, hint_ink) }
+        else if inline > 0 { write_at(mut g, x + w - inline, row, inline, option.hint, hint_ink) }
+        zone(mut zones, a.x + 1, row, a.w - 2, a.ch, .Item(i))
+    }
+}
+
+priv fn shelf_info(d: Desk, width: u64) -> str {
+    let base = shelf_base(d)
+    if base is .Filter || (base is .Details && d.shelf.detail_filter) {
+        return "Filter  ›  ${ui.tokens.fit(d.edit, width - 12, .Left)}▏"
+    }
+    let n = d.options.len()
+    if base is .Details { return "$n entries   ·   / filter" }
+    let name = collection_name(d.shelf.collection)
+    let unit = if n == 1 { "book" } else { "books" }
+    let selected = if d.shelf.chosen.is_empty() { "" } else { " · ${d.shelf.chosen.len()} selected" }
+    let status = scan_status(d)
+    let scan = if status.is_empty() { "" } else { "   $status" }
+    "$name · $n $unit$selected   Tab collections   / filter$scan"
+}
+
+priv fn shelf_hint(d: Desk, grid: bool, width: u64) -> str {
+    if !d.message.is_empty() { return d.message.clone() }
+    if !d.lib.warning.is_empty() { return d.lib.warning.clone() }
+    if shelf_base(d) is .Details { return "Enter Read   Esc Bookshelf" }
+    if !grid { return "Enter Read   Right-click Actions   r Scan   o Open" }
+    if width >= 71 { return "Enter Read   Right-click Actions   i Details   r Scan   Ctrl+K Commands" }
+    if width >= 48 { return "Enter Read   Right-click Actions   i Info   r Scan" }
+    "Enter Read   Ctrl+K Actions"
+}
+
+pub fn paint_shelf(mut g: terminal.Grid, mut images: Images, mut zones: Vec<Zone>, d: Desk, p: Paper) needs { SystemFonts } {
+    zones.clear()
+    let a = shelf_area(d)
+    if a.w == 0 || a.h == 0 { return }
+    let panel = p.as_panel()
+    let base = shelf_base(d)
+    let details = base is .Details
+    let left = a.x + a.inset
+    let width = a.w - 2 * a.inset
+    let esc = left + width - 5
+    stripe(mut g, a.x, a.y, a.w, a.h, panel.text())
+    terminal.hline(mut g, a.x, a.y, a.w, .Single, panel.label())
+    write_at(mut g, left, a.y + 1, width - 6, if details { "Book details" } else { "Bookshelf" }, panel.heading())
+    shortcut(mut g, mut zones, panel, esc, a.y + 1, "Esc ×", terminal.KEY_ESCAPE)
+    if !details {
+        let at = left + 13
+        let toggle = if d.lib.grid { "v List" } else { "v Grid" }
+        let buttons: Vec<(str, u32)> = [(move toggle, 'v'), ("s Search all", 's'), ("o Open", 'o'), (", Settings", ',')]
+        for (label, key) in buttons {
+            let size = cells(label)
+            if at + size + 2 > esc { continue }
+            shortcut(mut g, mut zones, panel, at, a.y + 1, label, key)
+            at += size + 3
+        }
+    }
+    let filtering = base is .Filter || (details && d.shelf.detail_filter)
+    write_at(mut g, left, a.y + 3, width, shelf_info(d, width), if filtering { panel.label() } else { panel.subtle() })
+    terminal.hline(mut g, left, a.y + 4, width, .Single, panel.divider())
+    if d.options.is_empty() { write_at(mut g, left, a.y + 5, width, "No matches.", panel.subtle()) }
+    else if a.grid { shelf_grid(mut g, mut images, mut zones, d, p, a) }
+    else { shelf_list(mut g, mut zones, d, panel, a) }
+    write_at(mut g, left, a.y + a.h - 2, width, shelf_hint(d, a.grid, width), panel.label())
+    if over_shelf(d.panel) { paint_shelf_menu(mut g, mut zones, d, panel) }
+}

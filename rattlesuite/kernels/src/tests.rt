@@ -1,0 +1,47 @@
+#![dialect(Rust)]
+
+use crate::find;
+
+#[test]
+fn delimiters() {
+    assert!(find(&[], 0) == 0);
+    assert!(find(b"<p>", b'<') == 0);
+    assert!(find(b"<p>", b'>') == 2);
+    assert!(find(b"<p>", b'&') == 3);
+    assert!(find(b"\0\xff\0", 255) == 1);
+    assert!(find("é図📚<p>".as_bytes(), b'<') == 9);
+}
+
+#[test]
+fn every_byte() {
+    let mut alphabet = [0u8; 256];
+    for i in 0usize..256 {
+        alphabet[i] = i as u8;
+    }
+    for i in 0usize..256 {
+        assert!(find(&alphabet, i as u8) == i);
+    }
+}
+
+#[test]
+fn alignments_tails_and_ties() {
+    // Every alignment. Poison just beyond the slice to catch a returned
+    // out-of-slice position; the proof must also forbid even reading it.
+    let mut all = [0u8; 132];
+    for start in 0usize..32 {
+        for n in 0usize..98 {
+            let end = start + n;
+            all[end + 1] = 255;
+            assert!(find(&all[start..end], 255) == n);
+            if n != 0 {
+                all[end - 1] = 255;
+                for i in 0..n {
+                    all[start + i] = 255;
+                    assert!(find(&all[start..end], 255) == i);
+                    all[start + i] = 0;
+                }
+            }
+            all[end + 1] = 0;
+        }
+    }
+}

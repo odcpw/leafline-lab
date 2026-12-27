@@ -1,0 +1,87 @@
+namespace reader
+
+// Upload each image once, replacing only its virtual placement when resized.
+priv const SIDE_ID: u32 = 0x123456
+priv const PLATE_ID: u32 = 0x123457
+
+@derive(Eq, Copy)
+priv struct Placement { generation: u64 = 0, w: u64 = 0, h: u64 = 0 }
+
+priv struct TilePlacement {
+    id: u32, token: str, w: u64, h: u64, used: bool = true,
+}
+
+priv struct Images {
+    tiles: Vec<TilePlacement> = [],
+    enabled: bool = false,
+    side: Placement = Placement {},
+    plate: Placement = Placement {},
+    send: str = "",
+}
+
+priv fn discard_images(images: Images) -> str {
+    let out = ""
+    if images.side.w > 0 { out.push(kitty_delete(SIDE_ID)) }
+    if images.plate.w > 0 { out.push(kitty_delete(PLATE_ID)) }
+    for tile in images.tiles { out.push(kitty_delete(tile.id)) }
+    out
+}
+
+priv fn show_art(mut g: terminal.Grid, mut images: Images, art: Jacket, id: u32, generation: u64,
+    x: u64, y: u64, w: u64, h: u64, paper: Paper) -> bool needs { SystemFonts } {
+    if art.width == 0 || paper.mono { return false }
+    if images.enabled {
+        let old = if id == SIDE_ID { images.side } else { images.plate }
+        let next = Placement { generation, w, h }
+        if old != next {
+            let reuse = old.w != 0 && old.generation == generation
+            let seq = if reuse { kitty_place(art, id, w, h) } else { kitty_upload(art, id, w, h) }
+            if seq.is_empty() { return paint_jacket(mut g, art, x, y, w, h) }
+            if !reuse && old.w != 0 { images.send.push(kitty_delete(id)) }
+            images.send.push(seq)
+            if id == SIDE_ID { images.side = next } else { images.plate = next }
+        }
+        return paint_kitty(mut g, art, id, x, y, w, h, paper.bg)
+    }
+    paint_jacket(mut g, art, x, y, w, h)
+}
+
+/// Bracket one frame. Retain only IDs that still have visible placeholders.
+priv fn begin_tiles(mut images: Images) {
+    for tile in mut images.tiles { tile.used = false }
+}
+
+priv fn end_tiles(mut images: Images) {
+    let i = images.tiles.len()
+    while i > 0 {
+        i -= 1
+        if !images.tiles[i].used {
+            images.send.push(kitty_delete(images.tiles[i].id))
+            let _ = images.tiles.swap_remove(i) ?? return
+        }
+    }
+}
+
+/// Unlike the persistent rail and modal, inline and shelf tiles are optional:
+/// their caller decides what to display when graphics are unavailable.
+priv fn show_tile(mut g: terminal.Grid, mut images: Images, art: Jacket, id: u32, token: str,
+    x: u64, y: u64, w: u64, h: u64, paper: Paper) -> bool needs { SystemFonts } {
+    if !images.enabled || paper.mono || id == SIDE_ID || id == PLATE_ID || art.width == 0 { return false }
+    if terminal.rect_empty(terminal.rect_intersect(g.clip, terminal.rect(x, y, w, h))) { return false }
+    let i: u64 = 0
+    while i < images.tiles.len() && images.tiles[i].id != id { i += 1 }
+    let found = i < images.tiles.len()
+    let same = found && images.tiles[i].token == token
+    if same && images.tiles[i].w == w && images.tiles[i].h == h {
+        if !paint_kitty(mut g, art, id, x, y, w, h, paper.bg) { return false }
+        images.tiles[i].used = true
+        return true
+    }
+    let seq = if same { kitty_place(art, id, w, h) } else { kitty_upload(art, id, w, h) }
+    if seq.is_empty() || !paint_kitty(mut g, art, id, x, y, w, h, paper.bg) { return false }
+    if found && !same { images.send.push(kitty_delete(id)) }
+    images.send.push(seq)
+    let next = TilePlacement { id, token: token.clone(), w, h }
+    if found { images.tiles[i] = move next } else { images.tiles.push(move next) }
+    true
+}

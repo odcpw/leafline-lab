@@ -1,0 +1,322 @@
+namespace reader
+
+// A process belongs to the reader until try_wait has reaped it. In particular,
+// xdg-open can stay alive as long as the browser or file manager does.
+@derive(Copy, Eq)
+priv enum DesktopAction { Copy, Lookup, Reveal, Viewer }
+
+priv struct DesktopJob {
+    child: std.sys.IoChild,
+    action: DesktopAction,
+    started: u64,
+    input: str = "",
+    sent: u64 = 0,
+}
+
+pub struct Desktop {
+    pending: Vec<DesktopJob>,
+    busy: bool = false,
+}
+
+pub fn Desktop.new() -> Desktop { Desktop { pending: Vec.new_linear<DesktopJob>() } }
+
+pub fn Desktop.close(move jobs: Desktop) needs { std.sys.Process } {
+    let Desktop { pending, .. } = move jobs
+    for job in move pending {
+        let DesktopJob { child, action, .. } = move job
+        if (child.try_wait() ?? .None).is_none() && action == .Copy {
+            child.abort()
+        } else {
+            // Only disown still-running GUI applications as the reader exits.
+            match child.detach() {
+                .Ok(_) => (),
+                .Err { error: std.sys.IoDetachError { child: failed, .. } } => failed.abort(),
+            }
+        }
+    }
+}
+
+priv fn desktop_busy(jobs: Desktop) -> bool { jobs.busy }
+
+priv fn desktop_start(mut jobs: Desktop, action: DesktopAction, target: str) -> bool needs { std.sys.Process } {
+    if jobs.pending.len() >= 16 { return false }
+    let copy = action == .Copy
+    let cmd = std.sys.command(if copy { "wl-copy" } else if action == .Viewer { "gio" } else { "xdg-open" })
+    if action == .Viewer { std.sys.arg(mut cmd, "open") }
+    if !copy { std.sys.arg(mut cmd, target) }
+    let opts = std.sys.SpawnOptions {
+        stdin: if copy { .Pipe } else { .Null }, stdout: .Null, stderr: .Null,
+        reset_sigpipe: true, own_group: copy, detached: !copy,
+    }
+    let child = std.sys.spawn_io(cmd, opts) ?? return false
+    jobs.pending.push_linear(DesktopJob {
+        child: move child, action, started: std.perf.now_ns(), input: if copy { target.clone() } else { "" },
+    })
+    jobs.busy = true
+    true
+}
+
+priv fn desktop_copy(mut jobs: Desktop, text: str) -> bool needs { std.sys.Process } {
+    !text.is_empty() && text.len() <= 65536 && desktop_start(mut jobs, .Copy, text)
+}
+
+// Only use nonblocking writes: a full pipe to a hung compositor must not
+// freeze input. A short write can end in the middle of a UTF-8 code point.
+priv fn feed_clipboard(mut job: DesktopJob) -> bool needs { std.sys.Process } {
+    let bytes: [u8] = job.input
+    if job.sent == bytes.len { return true }
+    let n = try { job.child.write_some(bytes[job.sent..])? } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return true,
+        std.sys.IoError { .. } => return false,
+    }
+    job.sent += n
+    if job.sent == bytes.len { job.child.close_stdin() }
+    true
+}
+
+priv fn desktop_error(action: DesktopAction) -> str {
+    match action {
+        .Copy => "Copy failed · Clipboard unavailable",
+        .Viewer => "Desktop image viewer failed to open",
+        .Lookup => "Could not open Wiktionary",
+        .Reveal => "Could not open folder",
+    }
+}
+
+/// Reap finished helpers, advance pending clipboard writes and return any notice.
+/// While busy, request a short input deadline; long-lived GUI apps need only the
+/// ordinary idle tick. `now` is the terminal host's monotonic nanosecond clock.
+priv fn desktop_poll(mut jobs: Desktop, now: u64) -> str needs { std.sys.Process } {
+    let notice = ""
+    let i: u64 = 0
+    jobs.busy = false
+    while i < jobs.pending.len() {
+        let action = jobs.pending[i].action
+        let start = jobs.pending[i].started
+        let elapsed = std.num.max(now, start) - start
+        let done = try jobs.pending[i].child.try_wait()
+        if done is .Ok(.None) {
+            let timeout = action == .Copy && elapsed >= 3_000_000_000
+            if !timeout && (action != .Copy || feed_clipboard(mut jobs.pending[i])) {
+                if action == .Copy || elapsed < 1_000_000_000 { jobs.busy = true }
+                i += 1
+                continue
+            }
+            notice = if timeout { "Copy failed · Clipboard did not respond" } else { desktop_error(action) }
+        }
+        let job = jobs.pending.swap_remove(i) ?? break
+        let DesktopJob { child, input, sent, .. } = move job
+        if done is .Ok(.Some(_)) {
+            let status = child.wait() ?? .Unknown
+            if status != .Code(0) || sent != input.len() { notice = desktop_error(action) }
+            else if action == .Copy { notice = "Copied to clipboard" }
+        } else {
+            child.abort()
+            if done.is_err() { notice = desktop_error(action) }
+        }
+    }
+    notice
+}
+
+priv fn desktop_reveal(mut jobs: Desktop, path: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    if !std.path.is_abs(path) || path.contains("\0") { return "No containing folder" }
+    let parent = std.path.parent(path) ?? return "No containing folder"
+    let dir = std.sys.Fs.resolve(parent) ?? return "Folder unavailable"
+    let meta = std.sys.Fs.stat(dir) ?? return "Folder unavailable"
+    if meta.kind != .Dir { return "Folder unavailable" }
+    if desktop_start(mut jobs, .Reveal, dir) { "" } else { "Could not start xdg-open" }
+}
+
+priv fn desktop_cache_folder(path: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.create_dir_mode(path, 0o700)) is .Err(e) {
+        if e.kind != .Exists { return false }
+    }
+    let meta = std.sys.Fs.lstat(path) ?? return false
+    meta.kind == .Dir && meta.mode & 0o022 == 0
+}
+
+// The cache key and path come from the exact encoded image, never from a book's
+// file names. Publish a private sibling atomically, never writing through links.
+priv fn cache_desktop_picture(base: str, png: [u8]) -> str needs { std.sys.Fs } {
+    let root = std.path.join(base, "bebookreader")
+    let dir = std.path.join(root, "covers")
+    std.sys.Fs.make_dir_all(base) ?? return ""
+    if !desktop_cache_folder(root) || !desktop_cache_folder(dir) { return "" }
+    let digest = std.enc.hex_32(std.hash.blake3(png))
+    let path = std.path.join(dir, "$digest.png")
+    if std.sys.Fs.exists(path) ?? return "" {
+        let meta = std.sys.Fs.lstat(path) ?? return ""
+        if meta.kind != .File { return "" }
+        if meta.len == png.len && meta.mode & 0o077 == 0 {
+            let old = std.sys.Fs.read_regular_bounded_nofollow(path, png.len) ?? return ""
+            if old.view_of() == png { return path }
+        }
+    }
+    let staged = std.sys.AtomicFile.create(path, 0o600) ?? return ""
+    if (try staged.write_all(png)).is_err() { staged.abort(); return "" }
+    staged.commit() ?? return ""
+    path
+}
+
+priv fn desktop_picture(mut jobs: Desktop, png: [u8]) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let info = image.inspect(png, image.Caps { max_pixels: 16_777_216 }) ?? return "Image unavailable"
+    if info.format != .Png || info.w > 8192 || info.h > 8192 { return "Image unavailable" }
+    let base = std.sys.cache_dir_for(.Posix) ?? ""
+    if !std.path.is_abs(base) || base.contains("\0") { return "No XDG cache directory" }
+    let path = cache_desktop_picture(base, png)
+    if path.is_empty() { return "Could not cache image" }
+    if desktop_start(mut jobs, .Viewer, path) { "" } else { "Could not start the desktop image viewer with gio" }
+}
+
+// std.text.next_word separates on ASCII whitespace, not Unicode word
+// boundaries. Walk whole graphemes so marks remain attached to their base.
+@derive(Copy, Eq)
+priv enum WordPart { Letter, Hebrew, Number, Katakana, Connector, Other }
+
+// Word_Break=Numeric uses decimal digit runs, not all Unicode numbers:
+// fractions and superscripts, for example, are separate words. These are the
+// non-ASCII decimal zeroes in Unicode 17, grouping adjacent runs together.
+priv fn dictionary_digit(c: std.text.Char) -> bool {
+    if (c >= 0x116d0 && c <= 0x116e3) || (c >= 0x1d7ce && c <= 0x1d7ff) || c == 0x19da { return true }
+    let starts: [u32; 69] = [
+        0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66,
+        0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
+        0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0,
+        0xff10, 0x104a0, 0x10d30, 0x10d40, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450,
+        0x114d0, 0x11650, 0x116c0, 0x11730, 0x118e0, 0x11950, 0x11bf0, 0x11c50, 0x11d50, 0x11da0,
+        0x11de0, 0x11f50, 0x16130, 0x16a60, 0x16ac0, 0x16b50, 0x16d70, 0x1ccf0, 0x1e140, 0x1e2f0,
+        0x1e4f0, 0x1e5f1, 0x1e950, 0x1fbf0,
+    ]
+    for zero in starts {
+        if c < zero { break }
+        if c - zero < 10 { return true }
+    }
+    false
+}
+
+priv fn word_part(c: std.text.Char) -> WordPart {
+    if c < 128 {
+        if std.text.is_ascii_alpha(c.to_u8()) { return .Letter }
+        if std.text.is_ascii_digit(c.to_u8()) { return .Number }
+        return if c == '_' { .Connector } else { .Other }
+    }
+    if c == 0x66b || c == 0x6dd || c == 0x8e2 || c == 0x110bd || c == 0x110cd ||
+        (c >= 0x600 && c <= 0x605) || c == 0x890 || c == 0x891 { return .Number }
+    if c == 0xb8 || (c >= 0x2c2 && c <= 0x2c5) || (c >= 0x2d2 && c <= 0x2d7) ||
+        (c >= 0x2de && c <= 0x2ff) || (c >= 0x55a && c <= 0x55c) || c == 0x55e || c == 0x58a ||
+        c == 0x5f3 || c == 0x70f || (c >= 0xa708 && c <= 0xa721) || c == 0xa789 || c == 0xa78a || c == 0xab5b { return .Letter }
+    if c == 0x202f || c == 0x203f || c == 0x2040 || c == 0x2054 || c == 0xff3f ||
+        (c >= 0xfe33 && c <= 0xfe34) || (c >= 0xfe4d && c <= 0xfe4f) { return .Connector }
+    if (c >= 0x30a0 && c <= 0x30ff && c != 0x30fb) || (c >= 0x31f0 && c <= 0x31ff) ||
+        (c >= 0xff66 && c <= 0xff9d) || (c >= 0x3031 && c <= 0x3035) ||
+        (c >= 0x309b && c <= 0x309c) || (c >= 0x32d0 && c <= 0x32fe) ||
+        (c >= 0x3300 && c <= 0x3357) || (c >= 0x1aff0 && c <= 0x1b000) ||
+        (c >= 0x1b120 && c <= 0x1b122) || c == 0x1b155 || (c >= 0x1b164 && c <= 0x1b167) { return .Katakana }
+    if !std.text.is_alphabetic(c) {
+        if std.text.is_alphanumeric(c) && dictionary_digit(c) { return .Number }
+        return .Other
+    }
+    if (c >= 0x5d0 && c <= 0x5f2) || (c >= 0xfb1d && c <= 0xfb4f) { return .Hebrew }
+    // Ideographs, hiragana and complex-context scripts break between clusters
+    // rather than revealing the entire unspaced sentence to the browser.
+    if (c >= 0x3400 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || c >= 0x20000 ||
+        (c >= 0x3006 && c <= 0x3007) || (c >= 0x3021 && c <= 0x3029) || (c >= 0x3038 && c <= 0x303a) ||
+        (c >= 0x11700 && c <= 0x11746) || (c >= 0x16ff2 && c <= 0x18df2) || (c >= 0x1b170 && c <= 0x1b2fb) ||
+        (c >= 0x3041 && c <= 0x309f) || (c >= 0x1b001 && c <= 0x1b11f) || c == 0x1b132 ||
+        (c >= 0x1b150 && c <= 0x1b152) || (c >= 0xe00 && c <= 0xeff) ||
+        (c >= 0x1000 && c <= 0x109f) || (c >= 0x1780 && c <= 0x17ff) ||
+        (c >= 0x1950 && c <= 0x19df) || (c >= 0x1a20 && c <= 0x1aaf) ||
+        (c >= 0xa9e0 && c <= 0xa9ff) || (c >= 0xaa60 && c <= 0xaadf) { return .Other }
+    .Letter
+}
+
+// UAX #29 WB5–WB13b: keep contractions, initials and numbers together but
+// do not include punctuation at the edge of a word or across a hyphen.
+priv fn word_bridge(left: WordPart, middle: u32, right: WordPart) -> bool {
+    let both = middle == 39 || middle == '.' || middle == 0x2018 || middle == 0x2019 ||
+        middle == 0x2024 || middle == 0xfe52 || middle == 0xff07 || middle == 0xff0e
+    if left == .Number && right == .Number {
+        return both || middle == ',' || middle == ';' || middle == 0x37e || middle == 0x589 ||
+            middle == 0x60c || middle == 0x60d || middle == 0x66c || middle == 0x7f8 ||
+            middle == 0x2044 || middle == 0xfe50 || middle == 0xfe54 || middle == 0xff0c || middle == 0xff1b
+    }
+    if left == .Hebrew && right == .Hebrew && middle == '"' { return true }
+    (left is .Letter | .Hebrew) && (right is .Letter | .Hebrew) && (both || middle == ':' ||
+        middle == 0xb7 || middle == 0x387 || middle == 0x55f || middle == 0x5f4 ||
+        middle == 0x2027 || middle == 0xfe13 || middle == 0xfe55 || middle == 0xff1a)
+}
+
+priv fn word_grapheme_end(text: str, at: u64) -> u64 {
+    let end = text.next_grapheme(at)
+    while end < text.len() {
+        let c = std.text.decode_char(text, end).c
+        if c != 0xad && c != 0x61c && c != 0x180e && c != 0xfeff && c != 0xe0001 &&
+            !(c >= 0x200e && c <= 0x200f) && !(c >= 0x202a && c <= 0x202e) &&
+            !(c >= 0x2060 && c <= 0x206f && c != 0x2065) && !(c >= 0xfff9 && c <= 0xfffb) &&
+            !(c >= 0x13430 && c <= 0x1343f) && !(c >= 0x1bca0 && c <= 0x1bca3) &&
+            !(c >= 0x1d173 && c <= 0x1d17a) { break }
+        end = text.next_grapheme(end)
+    }
+    end
+}
+
+// Shared by mouse selection and Wiktionary: use the original paragraph,
+// not individual wrapped display rows, for word boundaries.
+priv fn word_range(text: str, offset: u64, first_only: bool) -> (u64, u64) {
+    let i: u64 = 0
+    while i < text.len() {
+        let start = i
+        let first = std.text.decode_char(text, i).c
+        let left = word_part(first)
+        let found = std.text.is_alphanumeric(first)
+        i = word_grapheme_end(text, i)
+        while left != .Other && i < text.len() {
+            let c = std.text.decode_char(text, i).c
+            let right = word_part(c)
+            if right == .Other {
+                let after = word_grapheme_end(text, i)
+                if after < text.len() && word_bridge(left, c, word_part(std.text.decode_char(text, after).c)) {
+                    i = after
+                    continue
+                }
+                if left == .Hebrew && c == 39 { i = after }
+                break
+            }
+            if left != .Connector && right != .Connector && (left == .Katakana) != (right == .Katakana) { break }
+            left = right
+            if std.text.is_alphanumeric(c) { found = true }
+            i = word_grapheme_end(text, i)
+        }
+        if found && (first_only || i > offset) { return (start, i) }
+        if !first_only && i > offset { break }
+    }
+    (0, 0)
+}
+
+priv fn first_dictionary_word(text: str) -> view str from { text } {
+    let (start, end) = word_range(text, 0, true)
+    text[start..end]
+}
+
+priv fn wiktionary_url(word: str) -> str {
+    let url = "https://en.wiktionary.org/wiki/"
+    let bytes: [u8] = word
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        if std.text.is_ascii_alnum(b) { url.push_scalar(b.to_u32()) }
+        else {
+            url.push("%")
+            std.enc.push_hex_in(mut url, bytes[i..i + 1], 1, .Upper)
+        }
+    }
+    url
+}
+
+priv fn desktop_word(mut jobs: Desktop, text: str) -> str needs { std.sys.Process } {
+    let word: view str = first_dictionary_word(text.trim_view())
+    if word.is_empty() { return "Select a word first" }
+    if word.len() > 65536 { return "Word too long for lookup" }
+    let url = wiktionary_url(word)
+    if url.len() >= 131072 { return "Word too long for lookup" }
+    if desktop_start(mut jobs, .Lookup, url) { "" } else { "Could not start xdg-open" }
+}

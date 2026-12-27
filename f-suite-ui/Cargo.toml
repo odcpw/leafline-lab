@@ -1,0 +1,10 @@
+[package]
+name = "f-suite-ui"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+ftui = { version = "0.7", features = ["crossterm"] }
+unicode-width = "0.2"
+unicode-segmentation = "1"

@@ -1,0 +1,181 @@
+namespace reader
+
+pub fn editing(panel: Panel) -> bool { panel is .Find | .Note | .Path | .Commands | .FindAll | .Filter }
+
+pub fn panel_title(d: Desk) -> str {
+    match d.panel {
+        .Details | .ShelfActions | .ConfirmShelf => "Bookshelf",
+        .Notes => "Highlights and notes", .Context => "Actions",
+        .Filter => "Filter bookshelf", .FindAll => "Search all books",
+        .Settings => "Reading settings",
+        .Contents => "Contents", .Shelf => "Bookshelf", .Marks => "Bookmarks",
+        .Find => "Find in book", .Keys => "Keyboard shortcuts",
+        .Note => "Edit note", .Files => "Open a book", .Path => "Open path", .Commands => "Commands",
+        .Cover => "Book cover", .Picture => "Illustration", .Read => "",
+    }
+}
+
+pub fn panel_tip(d: Desk) -> str {
+    match d.panel {
+        .Files => "w  Watch / unwatch   ·   Ctrl+L  Path   ·   ${d.dir}",
+        .Shelf => "${d.options.len()} recent  ·  /  Filter   s  Search all   o  Open book",
+        .Details | .ShelfActions | .ConfirmShelf | .Context => "",
+        .Notes => "Enter  Jump   ·   a  Edit note   ·   Del  Remove",
+        .Filter => "Title or author   ·   Enter  Open",
+        .FindAll => if d.shelf_term.is_empty() { "Search the text of every book on your shelf" } else {
+            "${d.options.len()} matches   ·   ${d.scanned}/${d.lib.books.len()} checked   ·   ${d.skipped} unavailable"
+        },
+        .Marks => "Enter  Go to location   ·   Del  Remove bookmark",
+        .Settings => "↑ ↓  Choose   ·   ← →  Change   ·   Esc  Done",
+        .Contents => d.book.title.clone(),
+        .Note => "Enter  Save   ·   Empty note keeps the highlight",
+        .Find => if d.edit.is_empty() { "Search every chapter   ·   Enter  Jump" }
+            else if d.hits.len() >= 500 { "First 500 matches   ·   Enter  Jump" }
+            else { "${d.hits.len()} matches   ·   Enter  Jump" },
+        .Path => "EPUB, UTF-8 text or directory   ·   Enter  Open",
+        .Commands => "Type to filter   ·   Enter  Run",
+        .Cover | .Picture => "Enter  Open in image viewer   ·   Esc  Return",
+        .Keys => "↑ ↓  Scroll    ·    Enter  Use shortcut",
+        .Read => "",
+    }
+}
+
+priv fn command(mut list: Vec<Choice>, label: str, hint: str, code: u32, filter: str) {
+    let text = std.text.lower("$label $hint")
+    for part in std.text.split_whitespace(filter) { if !text.contains(part) { return } }
+    list.push(Choice { label: label.clone(), hint: hint.clone(), id: code.to_u64() })
+}
+
+pub fn commands(mut d: Desk) {
+    d.options.clear()
+    d.selected = 0
+    let f = std.text.lower(d.edit)
+    if d.panel is .Commands | .Context { context_items(mut d, f) }
+    if d.panel is .Context { return }
+    if d.panel is .Commands { command(mut d.options, "Keyboard shortcuts", "?", '?', f) }
+    command(mut d.options, "Bookshelf", "l", 'l', f)
+    command(mut d.options, "Open book", "o", 'o', f)
+    command(mut d.options, "Open by path", "Ctrl+L", 'O', f)
+    command(mut d.options, "Contents", "c", 'c', f)
+    command(mut d.options, "Search across bookshelf", "s", 's', f)
+    command(mut d.options, "Find in book", "/", '/', f)
+    command(mut d.options, "Add or remove bookmark", "b", 'b', f)
+    command(mut d.options, "Bookmarks", "m", 'm', f)
+    command(mut d.options, "Highlights and notes", "H", 'H', f)
+    command(mut d.options, "Highlight passage", "h", 'h', f)
+    command(mut d.options, "Copy passage", "y", 'y', f)
+    command(mut d.options, "Look up on Wiktionary ↗", "d", 'd', f)
+    command(mut d.options, "Write or edit note", "a", 'a', f)
+    command(mut d.options, "Inspect cover", "v", 'v', f)
+    command(mut d.options, "View illustration", "i", 'i', f)
+    command(mut d.options, "Focus mode", "f", 'f', f)
+    command(mut d.options, "Reading settings", ",", ',', f)
+    command(mut d.options, "Next palette", "Ctrl+T", 'T', f)
+    command(mut d.options, "Widen column", "+", '+', f)
+    command(mut d.options, "Narrow column", "−", '-', f)
+    command(mut d.options, "Next page", "Space  →", ' ', f)
+    command(mut d.options, "Previous page", "←", terminal.KEY_LEFT, f)
+    command(mut d.options, "Next line", "j  ↓", 'j', f)
+    command(mut d.options, "Previous line", "k  ↑", 'k', f)
+    command(mut d.options, "Next section", "]", ']', f)
+    command(mut d.options, "Previous section", "[", '[', f)
+    command(mut d.options, "First page of section", "Home", 'g', f)
+    command(mut d.options, "Last page of section", "End", 'G', f)
+    command(mut d.options, "Next match", "n", 'n', f)
+    command(mut d.options, "Previous match", "N", 'N', f)
+    command(mut d.options, "Back after jump", "Backspace", terminal.KEY_BACKSPACE, f)
+    if d.panel is .Keys {
+        for (label, hint) in [
+            ("Collections / grid or list", "Tab / v · shelf"), ("Book details / rescan", "i / r · shelf"),
+            ("Toggle a book in a bulk selection", "Space · shelf"), ("Range / toggle one book", "Shift/Ctrl click"),
+            ("Toggle folder watch in the browser", "w · Open"), ("Unwatch, delete entry or hide book", "Del · lists"),
+            ("Filter a list", "/ · lists"), ("Search commands", "Ctrl+K"), ("Actions for selection", "Shift+F10"),
+            ("Actions on a word or book", "Right click"), ("Open in desktop viewer", "Enter · image"),
+            ("Clear input", "Ctrl+U"), ("Close panel", "Esc"), ("Quit from any input", "Ctrl+Q"),
+        ] { d.options.push(Choice { label: label.clone(), hint: hint.clone() }) }
+    }
+    command(mut d.options, "Quit reader", "q", 'q', f)
+}
+
+priv fn fill_marks(mut d: Desk, notes: bool) {
+    let v: view Volume = d.lib.books[0]
+    for i in 0..v.marks.len() {
+        let mark: view Mark = v.marks[i]
+        if is_bookmark(mark) == notes { continue }
+        let at = clamp_spot(d.book, mark.at)
+        let label = if mark.note.is_empty() { mark.label.clone() } else { "✎  ${mark.note}" }
+        let hint = if mark.note.is_empty() { d.book.chapters[at.chapter].title.clone() } else { mark.label.clone() }
+        d.options.push(Choice { label: move label, hint: move hint, id: i, target: at })
+    }
+}
+
+pub fn start_panel(mut d: Desk, kind: Panel) needs { std.sys.Fs, std.sys.Env } {
+    if kind is .Note {
+        let passage = action_passage(d)
+        if passage_text(d).is_empty() { d.message = "Select a word or line"; return }
+        d.selection = passage
+    }
+    d.from_files = kind is .Path && d.panel is .Files
+    d.options.clear()
+    d.filters.clear()
+    d.filtering = false
+    d.selected = 0
+    d.last_click = 0
+    d.panel = kind
+    d.edit = ""
+    match kind {
+        .Shelf => {
+            checkpoint(mut d)
+            init_shelf(mut d)
+            d.rescan = true
+        },
+        .Settings => settings_list(mut d),
+        .Files => {
+            let dir = if d.dir.is_empty() { absolute_path(".") } else { d.dir.clone() }
+            browse(mut d, dir)
+        },
+        .Contents => {
+            if d.art.width > 0 { d.options.push(Choice { label: "Cover", hint: "Artwork", path: "cover" }) }
+            d.selected = active_toc(d) + d.options.len()
+            for i in 0..d.book.toc.len() {
+                d.options.push(Choice { label: d.book.toc[i].title.clone(), target: d.book.toc[i].at, id: i, hint: "${i + 1}" })
+            }
+        },
+        .Marks | .Notes => fill_marks(mut d, kind is .Notes),
+        .Note => {
+            if annotation(d, d.selection.at) is .Some(i) { d.edit = d.lib.books[0].marks[i].note.clone() }
+        },
+        .Find => live_find(mut d),
+        .FindAll => reset_scan(mut d),
+        .Commands | .Keys => commands(mut d),
+        _ => (),
+    }
+}
+
+pub fn follow_hit(mut d: Desk, index: u64) {
+    if index >= d.hits.len() { d.message = "Press / to find text"; return }
+    let spot = d.hits[index].at
+    let end = d.hits[index].end
+    go_to(mut d, spot, true)
+    d.selection = Passage { at: d.here, end, origin: d.here.offset, origin_end: end }
+    d.found = index
+    d.message = if d.query.is_empty() { "Annotation ${index + 1}/${d.hits.len()}" }
+        else { "${index + 1}/${d.hits.len()}   ${d.query}   ·   n / N  Next / previous" }
+}
+
+pub fn line_label(d: Desk) -> str {
+    let text = passage_text(d)
+    if !text.is_empty() { return clip(text, 104) }
+    let i = locate_line(d.lines, d.here)
+    clip(d.lines[i].text, 104)
+}
+
+priv fn open_path(mut d: Desk) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let input = d.edit.trim()
+    if input.is_empty() { return }
+    let path = if d.from_files && !std.path.is_abs(input) && !input.starts_with("~/") && input != "~" {
+        absolute_path(std.path.join(d.dir, input))
+    } else { absolute_path(input) }
+    if (try std.sys.Fs.stat(path)) is .Ok(info) && info.kind is .Dir { browse(mut d, path) }
+    else { switch_book(mut d, path) }
+}

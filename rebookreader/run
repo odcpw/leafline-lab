@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# The pinned Rattle ABI can read Linux terminal settings but lacks TCSETS.
+set -eu
+base=$(cd -- "$(dirname -- "$0")" && pwd)
+variant=${REBOOKREADER_VARIANT:-suite}
+case "$variant" in
+    suite|scalar|original) ;;
+    *) echo "Choose REBOOKREADER_VARIANT=suite, scalar or original" >&2; exit 2 ;;
+esac
+reader="$base/build/bin/$variant/rebookreader"
+if [[ ! -x $reader ]]; then
+    echo "Build the $variant reader first with rebookreader/build.sh" >&2
+    exit 1
+fi
+if [[ ! -t 0 || ! -t 1 ]]; then exec "$reader" "$@"; fi
+for arg in "$@"; do
+    case "$arg" in
+        --) break ;;
+        --inspect|-h|--help|-V|--version) exec "$reader" "$@" ;;
+    esac
+done
+saved=$(stty -g)
+read -r LINES COLUMNS < <(stty size)
+export LINES COLUMNS
+restore() {
+    stty "$saved"
+    if [[ ${failed:-1} == 1 ]]; then
+        printf '\033[0m\033[?2004l\033[?25h\033[?1049l'
+    fi
+}
+trap restore EXIT
+trap 'exit 1' HUP INT TERM
+stty raw -echo
+"$reader" "$@"
+failed=0

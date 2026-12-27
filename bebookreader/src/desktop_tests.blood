@@ -1,0 +1,118 @@
+namespace reader
+
+test "Wiktionary takes only the first Unicode word and escapes every non-alphanumeric byte" {
+    assert first_dictionary_word("   🌎… ‘l’amour!’ Don't send me.") == "l’amour"
+    assert first_dictionary_word("«Cafe\u{301}» en été") == "Cafe\u{301}"
+    assert first_dictionary_word("\"can't\" stop") == "can't"
+    assert first_dictionary_word("--mother-in-law") == "mother"
+    assert first_dictionary_word("... _U.S.A. Today") == "_U.S.A"
+    assert first_dictionary_word("3,456.12 km") == "3,456.12"
+    assert first_dictionary_word("١٢٣٫٤٥ km") == "١٢٣٫٤٥"
+    assert first_dictionary_word("x²+1") == "x"
+    assert first_dictionary_word("אב\"גד עוד") == "אב\"גד"
+    assert first_dictionary_word("🐱 Сегодня вечер") == "Сегодня"
+    assert first_dictionary_word("猫と犬") == "猫"
+    assert first_dictionary_word("カタカナと漢字") == "カタカナ"
+    assert first_dictionary_word("👨‍👧 ___¿!?  ‘‘’’").is_empty()
+    assert first_dictionary_word("").is_empty()
+    assert wiktionary_url(first_dictionary_word("'l’été' secret")) == "https://en.wiktionary.org/wiki/l%E2%80%99%C3%A9t%C3%A9"
+    assert wiktionary_url(first_dictionary_word("猫と犬")) == "https://en.wiktionary.org/wiki/%E7%8C%AB"
+    assert wiktionary_url("one_a.b'9") == "https://en.wiktionary.org/wiki/one%5Fa%2Eb%279"
+}
+
+test "desktop actions validate the target and handle missing launchers without host effects" {
+    provide { std.sys.Process.Test, std.sys.MemFs, std.sys.Env.Test } {
+        let jobs = Desktop.new()
+        defer jobs.close()
+        assert !desktop_copy(mut jobs, std.text.repeat("é", 32769))
+        assert !desktop_copy(mut jobs, "selection")
+        assert desktop_word(mut jobs, "…") == "Select a word first"
+        assert desktop_word(mut jobs, "well? more words") == "Could not start xdg-open"
+        assert desktop_reveal(mut jobs, "relative/book.epub") == "No containing folder"
+        assert desktop_reveal(mut jobs, "/bad/\0name") == "No containing folder"
+        assert desktop_reveal(mut jobs, "/lost/item") == "Folder unavailable"
+        std.sys.write_text("/file", "not a folder")?
+        assert desktop_reveal(mut jobs, "/file/item") == "Folder unavailable"
+        std.sys.Fs.make_dir_all("/book files")?
+        assert desktop_reveal(mut jobs, "/book files/book.epub") == "Could not start xdg-open"
+        assert desktop_picture(mut jobs, b"not png") == "Image unavailable"
+        assert !desktop_busy(jobs)
+        assert desktop_poll(mut jobs, 0).is_empty()
+    }
+}
+
+test "desktop viewer caches the exact full-resolution PNG and refuses symlinked cache entries" {
+    let source = image.Image { w: 214, h: 321, pixels: Vec.filled(214 * 321 * 4, 255) }
+    let png = image.png_encode(source)?
+    let file = "${std.enc.hex_32(std.hash.blake3(png))}.png"
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test } {
+        let jobs = Desktop.new()
+        defer jobs.close()
+        std.sys.Env.Test.set("XDG_CACHE_HOME", "relative")
+        assert desktop_picture(mut jobs, png) == "No XDG cache directory"
+        std.sys.Env.Test.set("HOME", "/home/reader")
+        assert desktop_picture(mut jobs, png).contains("gio")
+        assert std.sys.Fs.read("/home/reader/.cache/bebookreader/covers/$file")? == png
+        std.sys.Env.Test.set("XDG_CACHE_HOME", "/cache")
+        let dir = "/cache/bebookreader/covers"
+        let path = "$dir/$file"
+        assert desktop_picture(mut jobs, png).contains("gio")
+        assert std.sys.Fs.read(path)? == png
+        let existing = std.sys.Fs.stat(path)?
+        assert desktop_picture(mut jobs, png).contains("gio")
+        assert std.sys.Fs.stat(path)? == existing
+        assert std.sys.Fs.list(dir)?.len() == 1
+        std.sys.Fs.remove(path)?
+        std.sys.write_text("/victim", "other data")?
+        std.sys.Fs.symlink("/victim", path)?
+        assert desktop_picture(mut jobs, png) == "Could not cache image"
+        assert std.sys.Fs.read_text("/victim")? == "other data"
+        std.sys.Fs.remove_tree(dir)?
+        std.sys.Fs.make_dir_all("/private")?
+        std.sys.Fs.symlink("/private", dir)?
+        assert desktop_picture(mut jobs, png) == "Could not cache image"
+        assert std.sys.Fs.list("/private")?.is_empty()
+    }
+}
+
+// Opt in only from tests/desktop.py, which creates a private PATH containing
+// logging stubs, no real desktop programs. The normal suite never opens URLs.
+test "desktop launchers with an isolated PATH" {
+    provide { std.sys.Host } {
+        let home = std.sys.Env.var("BEB_DESKTOP_FIXTURE") ?? return
+        if !std.path.is_abs(home) || std.sys.Env.var("HOME") != .Some(home.clone()) ||
+            std.sys.Env.var("PATH") != .Some("$home/bin") ||
+            std.sys.Env.var("XDG_CACHE_HOME") != .Some("$home/cache") {
+            assert false
+            return
+        }
+        let jobs = Desktop.new()
+        defer jobs.close()
+        let input = std.text.repeat("米", 21845)
+        input.push("!")
+        assert !desktop_copy(mut jobs, "$input!")
+        assert desktop_copy(mut jobs, input)
+        let source = image.Image { w: 214, h: 321, pixels: Vec.filled(214 * 321 * 4, 255) }
+        let png = image.png_encode(source)?
+        assert desktop_picture(mut jobs, png).is_empty()
+        assert desktop_word(mut jobs, "# L’Écrivain secret-other").is_empty()
+        assert desktop_reveal(mut jobs, "$home/a b ; '&/file.epub").is_empty()
+        assert desktop_busy(jobs)
+        let start = std.perf.now_ns()
+        let message = ""
+        while !jobs.pending.is_empty() && std.perf.now_ns() - start < 4_000_000_000 {
+            let note = desktop_poll(mut jobs, std.perf.now_ns())
+            if !note.is_empty() { message = move note }
+            std.sys.Clock.sleep(std.time.millis(5))
+        }
+        assert message == "Copied to clipboard"
+        assert !desktop_busy(jobs) && jobs.pending.is_empty()
+        std.sys.write_text("$home/hang", "")?
+        assert desktop_copy(mut jobs, input)
+        let pid = jobs.pending[0].child.pid()
+        assert desktop_poll(mut jobs, std.perf.now_ns()).is_empty()
+        assert desktop_poll(mut jobs, std.perf.now_ns() + 3_000_000_000).contains("did not respond")
+        assert !desktop_busy(jobs) && jobs.pending.is_empty()
+        assert (try std.sys.Process.kill(pid.to_u64(), 0)).is_err()
+    }
+}

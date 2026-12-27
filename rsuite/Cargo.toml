@@ -1,0 +1,20 @@
+[package]
+name = "rsuite"
+version = "0.1.0"
+edition = "2024"
+description = "Specialized text, archive and image codecs for Leafline"
+
+[features]
+cover = ["dep:resvg", "dep:zune-jpeg"]
+
+[dependencies]
+resvg = { version = "=0.50.0", default-features = false, features = ["raster-images"], optional = true }
+zune-jpeg = { version = "=0.5.15", optional = true }
+crc32fast = "1.5"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+
+[dev-dependencies]
+base64 = "0.22"
+percent-encoding = "2"
+regex = "1"
+zip = { version = "8.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }

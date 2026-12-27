@@ -1,0 +1,322 @@
+namespace reader
+
+// Discovery owns paths, never row numbers across a book open or user action.
+// Yield after a directory listing, one book (including its thumbnail), or a
+// short batch of cheap operations. The reading desk never retains a second book.
+priv const DISCOVERY_SLICE: u64 = 64
+priv const DISCOVERY_YIELD: u64 = 2_000_000
+priv const DISCOVERY_POLL: u64 = 2_500_000_000
+priv const DISCOVERY_SETTLE: u64 = 500_000_000
+
+@derive(Copy)
+priv enum ScanPhase { Start, Walking, Watching, Stopped }
+
+priv struct ScanFolder { path: str, plain: bool, depth: u64 }
+
+priv struct ScanWatch {
+    stat: Option<std.sys.Stat>,
+    unclocked: Option<Vec<std.sys.DirEntry>> = .None,
+    failed: bool = false,
+    standalone: bool = false,
+}
+
+priv struct ScanWalk {
+    row: u64 = 0,
+    rows: u64 = 0,
+    known: Set<(str, str)> = Set.new(),
+    backfill: Vec<str> = [],
+    folders: Vec<ScanFolder> = [],
+    queued: Set<(str, bool)> = Set.new(),
+    folder: u64 = 0,
+    entries: Vec<std.sys.DirEntry> = [],
+    entry: u64 = 0,
+    observed: Map<str, ScanWatch> = Map.new(),
+}
+
+pub struct Discovery {
+    priv phase: ScanPhase = .Start,
+    priv next: u64 = 0,
+    priv walk: ScanWalk = ScanWalk {},
+    priv watch: Map<str, ScanWatch> = Map.new(),
+    priv pending: str = "",
+    priv probe: u64 = 0,
+    priv catalogue: str = "",
+    priv indexed: u64 = 0,
+    priv unreadable: u64 = 0,
+    priv manual: bool = false,
+}
+
+priv fn scan_paused(panel: Panel) -> bool {
+    panel is .ConfirmShelf | .ShelfActions | .Details | .Note | .Filter
+}
+
+/// Absolute monotonic nanoseconds. Zero means no timer; ask again after input.
+pub fn scan_due(d: Desk, now: u64) -> u64 {
+    if scan_paused(d.panel) || !d.discovery.pending.is_empty() { return 0 }
+    if d.rescan || (d.discovery.next == 0 && d.discovery.phase is .Start) {
+        return std.num.max<u64>(1, now)
+    }
+    d.discovery.next
+}
+
+pub fn scan_status(d: Desk) -> str {
+    let s: view Discovery = d.discovery
+    if d.rescan || s.phase is .Walking { return "Scanning…" }
+    if !s.manual && s.indexed == 0 && s.unreadable == 0 { return "" }
+    "${s.indexed} indexed · ${s.unreadable} unreadable"
+}
+
+// Never canonicalize a link into a new watch root. Entries are checked again
+// immediately before opening, since an ancestor can change between turns.
+priv fn scan_root(path: str) -> str {
+    if !std.path.is_abs(path) || path.contains("\0") { return "" }
+    for part in path.split("/") {
+        if part.starts_with(".") && part != "." { return "" }
+    }
+    let root = std.path.normalize(path)
+    if root == "/" { return "" }
+    root
+}
+
+priv fn scan_config(path: str) -> str needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16_384) ?? return ""
+    std.bytes.Bytes.into_str(move raw) ?? ""
+}
+
+/// Honour XDG user directories without evaluating shell expressions. The
+/// configured folder may not have been created by the first download yet.
+pub fn downloads_folder() -> str needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let config = std.sys.config_dir() ?? ""
+    if std.path.is_abs(config) {
+        let text = scan_config(std.path.join(config, "user-dirs.dirs"))
+        for line in text.lines() {
+            let pair = line.split_once("=") ?? continue
+            if pair.before.trim() != "XDG_DOWNLOAD_DIR" { continue }
+            let value = pair.after.trim()
+            if value.len() < 3 || !value.starts_with("\"") || !value.ends_with("\"") { continue }
+            let dir = value[1..value.len() - 1].clone()
+            if dir.starts_with("$$HOME/") && std.path.is_abs(home) {
+                dir = std.path.join(home, dir[6..].clone())
+            }
+            let path = scan_root(dir.replace("\\\"", "\"").replace("\\\\", "\\"))
+            if !path.is_empty() && path != std.path.normalize(home) { return path }
+        }
+    }
+    if !std.path.is_abs(home) { return "" }
+    std.path.join(home, "Downloads")
+}
+
+priv fn catalogue_root() -> str needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let data = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if !std.path.is_abs(data) && std.path.is_abs(home) { data = std.path.join(home, ".local/share") }
+    if std.path.is_abs(data) {
+        let pointer = std.path.join(data, "fannasarchive/library-root.txt")
+        let text = scan_config(pointer)
+        let end = text.rskip_bytes(text.len()) { c => c == '\n' || c == '\r' }
+        let root = scan_root(text[0..end].clone())
+        if !root.is_empty() { return root }
+    }
+    let downloads = downloads_folder()
+    if downloads.is_empty() { return "" }
+    scan_root(std.path.join(downloads, "fannasarchive"))
+}
+
+priv fn scan_enqueue(mut w: ScanWalk, move path: str, plain: bool, depth: u64) {
+    if path.is_empty() || depth > 20 || !w.queued.insert((path.clone(), plain)) { return }
+    w.folders.push(ScanFolder { path, plain, depth })
+}
+
+priv fn scan_begin(mut s: Discovery, lib: Library, manual: bool) needs { std.sys.Fs, std.sys.Env } {
+    s.phase = .Walking
+    s.manual = manual
+    s.indexed = 0
+    s.unreadable = 0
+    s.walk = ScanWalk { rows: lib.books.len() }
+    // Breadth first: explicit roots get their full depth even when nested.
+    for path in lib.roots { scan_enqueue(mut s.walk, scan_root(path), true, 0) }
+    s.catalogue = if lib.catalogue { catalogue_root() } else { "" }
+    if !s.walk.queued.contains((s.catalogue.clone(), true)) {
+        scan_enqueue(mut s.walk, s.catalogue.clone(), false, 0)
+    }
+}
+
+// Retain the old rows even when their files disappear. An old, previously
+// opened standalone book may also need a fingerprint or improved metadata.
+priv fn scan_record(mut w: ScanWalk, row: Volume) needs { std.sys.Fs } {
+    if row.digest.is_empty() || (!row.hidden && row.stamp.is_empty()) {
+        w.backfill.push(row.path.clone())
+        return
+    }
+    if !row.stamp.starts_with("v2:") {
+        let upgraded = "v2:${row.stamp}"
+        if !row.hidden && needs_metadata(row.title, row.author) && file_stamp(row.path) == upgraded {
+            w.backfill.push(row.path.clone())
+        } else {
+            let _ = w.known.insert((row.path.clone(), move upgraded))
+        }
+    } else {
+        let _ = w.known.insert((row.path.clone(), row.stamp.clone()))
+    }
+}
+
+priv fn scan_list(mut w: ScanWalk) needs { std.sys.Fs } {
+    let path = w.folders[w.folder].path.clone()
+    let stat = (try std.sys.Fs.stat(path)).ok()
+    w.entries.clear()
+    w.entry = 0
+    let unclocked: Option<Vec<std.sys.DirEntry>> = .None
+    if stat is .Some(st) && st.kind is .Dir && (std.sys.Fs.resolve(path) ?? "") == path {
+        w.entries = std.sys.Fs.list(path) ?? []
+        if st.modified.ns == 0 { unclocked = .Some(w.entries.clone()) }
+    }
+    w.observed.insert(move path, ScanWatch { stat, unclocked })
+    w.folder += 1
+}
+
+priv fn scan_entry(mut w: ScanWalk) -> str {
+    let i = w.entry
+    w.entry += 1
+    if w.entries[i].hidden || w.entries[i].name.starts_with(".") { return "" }
+    let j = w.folder - 1
+    let plain = w.folders[j].plain
+    if w.entries[i].kind is .Dir {
+        let path = std.path.join(w.folders[j].path, w.entries[i].name)
+        let depth = w.folders[j].depth + 1
+        scan_enqueue(mut w, move path, plain, depth)
+    } else if w.entries[i].kind is .File {
+        let name = std.mem.take(mut w.entries[i].name)
+        if (plain && supported(name)) || (!plain && name.ascii_lower_str().ends_with(".epub")) {
+            return std.path.join(w.folders[j].path, name)
+        }
+    }
+    ""
+}
+
+// The previous pass doubles as a negative cache. Probe the file itself, not
+// only its parent, so an in-place edit or completed download can be retried.
+priv fn scan_candidate(mut s: Discovery, path: str, standalone: bool) -> bool needs { std.sys.Fs } {
+    if path.is_empty() || s.walk.observed.contains(path) { return false }
+    if standalone && (!supported(path) || scan_root(path) != path) { return false }
+    let .Ok(st) = try std.sys.Fs.stat(path) else {
+        // An entry disappeared after its parent was listed. Watch that gap
+        // as well, in case the parent is restored before the next poll.
+        if !standalone { s.walk.observed.insert(path.clone(), ScanWatch { stat: .None }) }
+        return false
+    }
+    if !(st.kind is .File) { return false }
+    let failed = false
+    let changed = false
+    if s.watch.get_view(path) is .Some(last) {
+        changed = last.stat != .Some(st)
+        failed = last.failed && !changed
+    }
+    s.walk.observed.insert(path.clone(), ScanWatch { stat: .Some(st), failed, standalone })
+    if failed { s.unreadable += 1; return false }
+    if !changed && !s.walk.known.is_empty() && s.walk.known.contains((path.clone(), file_stamp(path))) { return false }
+    (std.sys.Fs.resolve(path) ?? "") == path
+}
+
+priv fn scan_import(mut d: Desk, path: str) -> bool needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    if d.background {
+        d.discovery.pending = path.clone()
+        return false
+    }
+    accept_import(mut d, path, read_book(path).ok())
+}
+
+priv fn accept_import(mut d: Desk, path: str, move loaded: Option<Book>) -> bool needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    // Don't give a partial read the stamp of a newly replaced file.
+    let state = d.discovery.walk.observed.get(path) ?? return false
+    if (try std.sys.Fs.stat(path)).ok() != state.stat { return false }
+    let .Some(book) = move loaded else {
+        state.failed = true
+        d.discovery.walk.observed.insert(path.clone(), move state)
+        d.discovery.unreadable += 1
+        return false
+    }
+    let moved = !d.lib.books.is_empty() && d.lib.books[0].path != path
+    let thumb = cache_cover(book)
+    let index = index_volume(mut d.lib, path, book, thumb, false)
+    if index == 0 && moved && !(d.panel is .Files | .Path) { d.dir = std.path.parent(path) ?? "" }
+    d.discovery.indexed += 1
+    d.dirty = true
+    true
+}
+
+priv fn scan_finish(mut s: Discovery, now: u64) {
+    let watching = !s.walk.folders.is_empty()
+    s.watch = std.mem.take(mut s.walk.observed)
+    s.walk = ScanWalk {}
+    s.probe = 0
+    s.phase = if watching { .Watching } else { .Stopped }
+    s.next = if watching { now + DISCOVERY_POLL } else { 0 }
+}
+
+priv fn scan_changed(path: str, old: ScanWatch) -> bool needs { std.sys.Fs } {
+    if old.standalone { return false }
+    let stat = (try std.sys.Fs.stat(path)).ok()
+    if stat != old.stat { return true }
+    // Filesystems without directory timestamps (including MemFs) need an
+    // extra membership check to notice additions to an existing directory.
+    if old.unclocked.is_some() {
+        if (std.sys.Fs.resolve(path) ?? "") != path { return true }
+        return old.unclocked != .Some(std.sys.Fs.list(path) ?? [])
+    }
+    false
+}
+
+priv fn scan_poll(mut s: Discovery, now: u64) needs { std.sys.Fs, std.sys.Env } {
+    let changed = s.probe == 0 && !s.catalogue.is_empty() && catalogue_root() != s.catalogue
+    let end = std.num.min(s.probe + DISCOVERY_SLICE, s.watch.len())
+    while !changed && s.probe < end {
+        let i = s.probe
+        s.probe += 1
+        changed = scan_changed(s.watch.keys_view()[i], s.watch.values_view()[i])
+        if s.watch.values_view()[i].unclocked.is_some() { break }
+    }
+    if changed {
+        // Let a group of moves or partially written downloads settle together.
+        s.phase = .Start
+        s.next = now + DISCOVERY_SETTLE
+    } else if s.probe == s.watch.len() {
+        s.probe = 0
+        s.next = now + DISCOVERY_POLL
+    } else { s.next = now + DISCOVERY_YIELD }
+}
+
+/// Apply at most one book to the live library. A manual refresh or folder
+/// toggle supersedes unfinished work, so removed roots aren't read again.
+pub fn discover_step(mut d: Desk, now: u64) -> bool needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let due = scan_due(d, now)
+    if due == 0 || due > now { return false }
+    if d.rescan || d.discovery.phase is .Start {
+        scan_begin(mut d.discovery, d.lib, d.rescan)
+        d.rescan = false
+    } else if d.discovery.phase is .Watching {
+        scan_poll(mut d.discovery, now)
+        return false
+    }
+    d.discovery.next = now + DISCOVERY_YIELD
+    for _ in 0..DISCOVERY_SLICE {
+        let i = d.discovery.walk.row
+        if i < d.discovery.walk.rows && i < d.lib.books.len() {
+            scan_record(mut d.discovery.walk, d.lib.books[i])
+            d.discovery.walk.row += 1
+        } else if d.discovery.walk.entry < d.discovery.walk.entries.len() {
+            let path = scan_entry(mut d.discovery.walk)
+            if scan_candidate(mut d.discovery, path, false) { return scan_import(mut d, path) }
+        } else if d.discovery.walk.folder < d.discovery.walk.folders.len() {
+            scan_list(mut d.discovery.walk)
+            return false
+        } else if !d.discovery.walk.backfill.is_empty() {
+            let path = d.discovery.walk.backfill.pop() ?? ""
+            if scan_candidate(mut d.discovery, path, true) { return scan_import(mut d, path) }
+        } else {
+            scan_finish(mut d.discovery, now)
+            break
+        }
+    }
+    false
+}

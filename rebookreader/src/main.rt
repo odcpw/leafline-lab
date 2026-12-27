@@ -1,0 +1,22 @@
+//! Interactive Leafline reader. The owner handles files, terminal I/O and state.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use rattlesuite::{archive, art, epub, find, flow, prose};
+
+mod catalog;
+mod control;
+mod folders;
+mod input;
+mod model;
+mod preview;
+mod session;
+mod store;
+mod ui;
+
+fn main() {
+    if let Err(message) = session::run() {
+        eprintln!("rebookreader: {}", ui::safe(&message));
+        std::process::exit(1);
+    }
+}

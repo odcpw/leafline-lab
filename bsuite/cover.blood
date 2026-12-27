@@ -1,0 +1,86 @@
+namespace reader
+
+// For ordinary data URLs the XML value is already base64. Skip constructing
+// and repeatedly de-escaping a multi-megabyte string. Keep the original parser
+// for escapes, whitespace, percent encoding, and malformed data.
+priv fn embedded_bytes(t: xml.Token, src: [u8]) -> Vec<u8> {
+    let .Some(attr) = t.attr(src, "href") else { return [] }
+    let raw = attr.raw_value(src)
+    let comma = std.bytes.find_byte(raw, 0, std.num.min(129, raw.len()), ',')
+    if comma >= 18 && comma <= 128 && comma < raw.len()
+        && std.bytes.eq_ignore_ascii_case(raw, 0, 11, "data:image/")
+        && std.bytes.eq_ignore_ascii_case(raw, comma - 7, comma, ";base64")
+        && std.bytes.find_byte(raw, 0, comma, '&') == comma {
+        if (try std.enc.base64_decode_vec(raw[comma + 1..raw.len()], .Standard)) is .Ok(data) { return data }
+    }
+    encoded_fallback(t, src)
+}
+
+// The half-block preview and the shelf PNG often use the same reduced JPEG.
+// The slot lives for one immutable cover only. In SVG the token's byte offset
+// identifies the source. Each pass still applies its own resize and transform.
+priv struct DecodeScratch {
+    enabled: bool = false,
+    tag: u64 = 0,
+    scale: u32 = 0,
+    pixels: image.Image = image.Image { w: 0, h: 0, pixels: [] },
+}
+
+priv fn jpeg_scale(header: image.Header, w: u32, h: u32) -> u32 {
+    let ratio = std.num.max(header.w, header.h) / std.num.max(w, h)
+    if ratio >= 8 { 1 } else if ratio >= 4 { 2 } else if ratio >= 2 { 4 } else { 8 }
+}
+
+priv fn shared_raster(bytes: [u8], header: image.Header, w: u32, h: u32, tag: u64,
+    mut scratch: DecodeScratch) -> image.Image fails { image.Error } {
+    if !scratch.enabled || header.format != .Jpeg { return raster_pixels(bytes, header, w, h)? }
+    let scale = jpeg_scale(header, w, h)
+    if scratch.scale != scale || scratch.tag != tag {
+        let source = image.jpeg_decode_with(bytes, ART_CAPS, image.JpegOptions { scale })?
+        if source.w.to_u64() * source.h.to_u64() > 1048576 {
+            if source.w == w && source.h == h { return source }
+            return image.resize(source, w, h)?
+        }
+        scratch.tag = tag
+        scratch.scale = scale
+        scratch.pixels = move source
+    }
+    if scratch.pixels.w == w && scratch.pixels.h == h {
+        image.Image { w, h, pixels: scratch.pixels.pixels.clone() }
+    } else { image.resize(scratch.pixels, w, h)? }
+}
+
+priv fn decode_jacket(bytes: [u8]) -> Jacket fails { image.Error } {
+    let scratch = DecodeScratch {}
+    staged_jacket(bytes, mut scratch)?
+}
+
+priv fn vector_pixels(src: [u8], w: u32, h: u32) -> image.Image
+    needs { SystemFonts } fails { svg.Error, xml.Error } {
+    let scratch = DecodeScratch {}
+    paint_vector(src, w, h, mut scratch)?
+}
+
+pub fn artwork(bytes: [u8]) -> Jacket needs { SystemFonts } {
+    let scratch = DecodeScratch {}
+    staged_art(bytes, mut scratch)
+}
+
+priv fn shelf_png(art: Jacket, bytes: [u8], mut scratch: DecodeScratch) -> Vec<u8> needs { SystemFonts } {
+    if scratch.scale == 0 { return jacket_png(art) }
+    let (w, h) = picture_size(art.width, art.height, 170, 260)
+    if w == art.thumb.w && h == art.thumb.h { return image.png_encode(art.thumb) ?? [] }
+    let pixels = if image.probe(bytes, ART_CAPS) is .Some(header) {
+        shared_raster(bytes, header, w, h, 0, mut scratch) ?? return []
+    } else {
+        paint_vector(bytes, w, h, mut scratch) ?? return []
+    }
+    image.png_encode(pixels) ?? []
+}
+
+priv fn prepared_cover(bytes: [u8]) -> (Jacket, str) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let scratch = DecodeScratch { enabled: true }
+    let art = staged_art(bytes, mut scratch)
+    let thumb = cache_jacket(art, bytes, mut scratch)
+    (move art, move thumb)
+}

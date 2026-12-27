@@ -1,0 +1,4 @@
+module(name = "reabookreader")
+
+bazel_dep(name = "rattle")
+local_path_override(module_name = "rattle", path = "../upstream/rattle")

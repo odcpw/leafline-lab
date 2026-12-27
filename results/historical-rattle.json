@@ -1,0 +1,352 @@
+{
+  "schema": 2,
+  "affinity": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "labels": "user-supplied, not proof of build provenance",
+  "book_sha256": "6def0cad37d1437ed38423957b51f0c513ca98b564454b17057c6d815186671a",
+  "reference_sha256": "2a1342559f01ac102caee091bc44c1e2775290404cc71cc7c0ed4886f6207db1",
+  "harness_sha256": {
+    "builds.py": "6cea924232fb52656e545363f7fc1dd158db21be165b5ad46734251c0f722d23",
+    "corpus.py": "eb7e34e16f38fc6f3baa210fa7daf6df8d5f85c8af3e298e18cf391e8f0752a6",
+    "driver.py": "6e0a25f669e7e4e7632b34c7b41f15af0a62cc4d51f97729eb2ae52250fe170c",
+    "isolate.py": "da207ff356e85d16b2eacba87e5a0638cd290188a6c047bc78766256447ca6be",
+    "large.py": "fd7c1adc3e79989639c3611882d7f26c1cc153336a45e873e050bdb8e0e99d7c",
+    "qualify.py": "984ef6843810598f2dfda198cc01a375877e95e7c3b22f6be5de151a63b1e279",
+    "worker.py": "b12cdf99eef96d8f6bd6f594ec83220fca0bd0448ab9ae226eb0004f8aad88b1"
+  },
+  "sha256": {
+    "rattle": "cfd77a077dc8ed13750408d4a62d1b3752ced2c3ecd7a658184fdb1479d73024"
+  },
+  "bytes": {
+    "rattle": 1002048
+  },
+  "missing": [
+    "rust",
+    "rsuite",
+    "rsuite-shelf",
+    "frankensearch",
+    "frankensuite",
+    "blood",
+    "bsuite",
+    "assembly",
+    "asuite",
+    "next",
+    "scalar",
+    "rattlesuite"
+  ],
+  "rounds_requested": 0,
+  "python": "3.14.10 (main, Nov  4 2026, 18:21:50) [GCC 16.2.1 20260810]",
+  "pillow": "13.0.0",
+  "kernel": "7.3.8-4-omarchy",
+  "tty": [
+    124,
+    37
+  ],
+  "markers": "The Mole had been working; Onion-sauce; Find in book; cash down",
+  "qualification": {
+    "rattle": {
+      "raw_slave_preconfigured": true,
+      "checks": {
+        "inspect_new": {
+          "metadata": {
+            "title": "The Wind in the Willows",
+            "author": "Kenneth Grahame",
+            "description": "The Wind in the Willows , the story of four animals and their adventures in the idyllic English countryside, started out as bedtime stories Grahame would tell his son. He eventually started writing them down, and finally produced this much-loved childrens classic. In continuous print since 1908, The Wind in the Willows has been illustrated countless times and adapted to stage, radio, and screen.",
+            "cover_path": "reabookreader/shelf/a2a8c4df519831b8cc16e7cdc0df4c48-904578.png"
+          },
+          "png": {
+            "size": [
+              170,
+              255
+            ],
+            "bytes": 173733,
+            "sha256": "33aa68bb989f44c219ff82e0fe51f8d2c04e16421bf48edd013bc0b7f80b2d02",
+            "rgb_sha256": "b565fa72a902316c45b9737d46213891e8274d664bb584d6803031737b444de3",
+            "mae": 1.4088581314878894,
+            "rms": 2.812524851443027,
+            "accepted": true
+          }
+        },
+        "inspect_warm": {
+          "metadata": {
+            "title": "The Wind in the Willows",
+            "author": "Kenneth Grahame",
+            "description": "The Wind in the Willows , the story of four animals and their adventures in the idyllic English countryside, started out as bedtime stories Grahame would tell his son. He eventually started writing them down, and finally produced this much-loved childrens classic. In continuous print since 1908, The Wind in the Willows has been illustrated countless times and adapted to stage, radio, and screen.",
+            "cover_path": "reabookreader/shelf/a2a8c4df519831b8cc16e7cdc0df4c48-904578.png"
+          },
+          "png": {
+            "size": [
+              170,
+              255
+            ],
+            "bytes": 173733,
+            "sha256": "33aa68bb989f44c219ff82e0fe51f8d2c04e16421bf48edd013bc0b7f80b2d02",
+            "rgb_sha256": "b565fa72a902316c45b9737d46213891e8274d664bb584d6803031737b444de3",
+            "mae": 1.4088581314878894,
+            "rms": 2.812524851443027,
+            "accepted": true
+          }
+        },
+        "warm": {
+          "stages": {
+            "opening": {
+              "sha256": "572acb59c4e3fc7b651451fb4466e922038a24bba9f58925358816c952c524bb",
+              "bytes": 11368
+            },
+            "page": {
+              "sha256": "a7eb258bab2a8845e145a4194143ac1fa60aa25b63bdf6498a42a80b475106bd",
+              "bytes": 11419
+            },
+            "open_find": {
+              "sha256": "0c58b4feea59aeaf1c0e489a3c8b558938f2955235c18725918963667fa1722e",
+              "bytes": 5301
+            },
+            "find": {
+              "sha256": "57985f4f88a46a951621ea1a39ee920e0ee2984fbaab7008e9da48b1a86e8561",
+              "bytes": 6576
+            }
+          },
+          "wire_sha256": "c4106e19a5a9db17097135a138b05dfd38489ba05f6685d96449d24cee28d243",
+          "state": {
+            "percent": 0,
+            "files_sha256": {
+              "library.v1": "11554bc42ec2e096b45e24a55a94781f0cb654f645a6e5f6d551d344db049e44"
+            }
+          },
+          "png_sha256": "33aa68bb989f44c219ff82e0fe51f8d2c04e16421bf48edd013bc0b7f80b2d02"
+        },
+        "fresh": {
+          "stages": {
+            "opening": {
+              "sha256": "572acb59c4e3fc7b651451fb4466e922038a24bba9f58925358816c952c524bb",
+              "bytes": 11368
+            }
+          },
+          "wire_sha256": "8171f26a3451ba6d1a3023ee3fdc8e9588a333fb8005cea02b181869c773fdf5",
+          "state": {
+            "percent": 0,
+            "files_sha256": {
+              "library.v1": "abd4ebbf58b2c58049ef43c06a4a4ca464780f14b6ef9c2f27a4505c9eca7be4"
+            }
+          },
+          "png_sha256": "33aa68bb989f44c219ff82e0fe51f8d2c04e16421bf48edd013bc0b7f80b2d02"
+        },
+        "large": {
+          "stages": {
+            "first": {
+              "sha256": "05da8e06542a63eaa7b5fac74ff7e865db89237c5178b7a1562ffa95f9730a6b",
+              "bytes": 8613
+            },
+            "open_find": {
+              "sha256": "0c58b4feea59aeaf1c0e489a3c8b558938f2955235c18725918963667fa1722e",
+              "bytes": 5301
+            },
+            "query": {
+              "sha256": "4235c8ae5a35ef35a03989bb7dd24cf609ccfcfe5086380a648e15e24c2dd791",
+              "bytes": 5728
+            },
+            "jump": {
+              "sha256": "0eda656d3a94df1b9952ec6833e255df07d5ce7f6fa2dcd16a97f2e8c1184a20",
+              "bytes": 6755
+            },
+            "second_find": {
+              "sha256": "0c58b4feea59aeaf1c0e489a3c8b558938f2955235c18725918963667fa1722e",
+              "bytes": 5301
+            },
+            "second_query": {
+              "sha256": "f2d55033110f81804a96e95b92448d7293826959a1ece51d3f2a70bf8d0070d7",
+              "bytes": 5725
+            },
+            "second_jump": {
+              "sha256": "8ad098fcaeff602f7a4949ffdbc0e2f113062e5f1fc07e50867985ff807683ba",
+              "bytes": 8454
+            }
+          },
+          "wire_sha256": "bb27802e479bd4e169991910b5c8a47672217af7b8b7e0f2a0f37de439a4f285"
+        },
+        "navigation": {
+          "stages": {
+            "opening": {
+              "sha256": "572acb59c4e3fc7b651451fb4466e922038a24bba9f58925358816c952c524bb",
+              "bytes": 11368
+            },
+            "chapter2": {
+              "sha256": "04124600a0b0b4c4c35876019a9993d41baf4b8e9e775b07ed09ac06ce96bf28",
+              "bytes": 10573
+            },
+            "back": {
+              "sha256": "cf6e14d02381df50e4bfd4b554e8c28e7fae03489ca42e5303f23eb11000dac5",
+              "bytes": 11339
+            },
+            "chapter2_again": {
+              "sha256": "04124600a0b0b4c4c35876019a9993d41baf4b8e9e775b07ed09ac06ce96bf28",
+              "bytes": 10573
+            },
+            "open_find": {
+              "sha256": "0c58b4feea59aeaf1c0e489a3c8b558938f2955235c18725918963667fa1722e",
+              "bytes": 5301
+            },
+            "find": {
+              "sha256": "57985f4f88a46a951621ea1a39ee920e0ee2984fbaab7008e9da48b1a86e8561",
+              "bytes": 6576
+            },
+            "jump": {
+              "sha256": "836169a50aec26cbc7378955e2c6c5b160029b0e6e596f110a1853993c2c8b74",
+              "bytes": 11267
+            },
+            "forward": {
+              "sha256": "04124600a0b0b4c4c35876019a9993d41baf4b8e9e775b07ed09ac06ce96bf28",
+              "bytes": 10573
+            },
+            "bookmark": {
+              "sha256": "6e8e4ce700fd35b55383ee2dde92471fc980c6f22df91b73f52a20cd84797db7",
+              "bytes": 10277
+            },
+            "editor": {
+              "sha256": "aeebed671139978bda72876dbbe53a7d928506e1aa8e812750c6ee1769dc9145",
+              "bytes": 2987
+            },
+            "note": {
+              "sha256": "771d234ed73ed15a92f4c3d768bd0723211272b5eced6e99fbc15584dcccc5b5",
+              "bytes": 10277
+            }
+          },
+          "wire_sha256": "ed875f1621b25b76a872cbe4e34a926d4b043300276768ac8e7a36103b9c95a5",
+          "state": {
+            "percent": 7,
+            "files_sha256": {
+              "library.v1": "093ecf211d8958497958cb70b341b48a25f5793aa1a83ab6c9c19ac5d82d300e"
+            }
+          },
+          "png_sha256": "33aa68bb989f44c219ff82e0fe51f8d2c04e16421bf48edd013bc0b7f80b2d02"
+        },
+        "resume": {
+          "stages": {
+            "reopen": {
+              "sha256": "9d9b00944b60120d6d499561efef79df9a97aafa0e5323cef0c80a9e4ef9c4b9",
+              "bytes": 10602
+            },
+            "remove": {
+              "sha256": "d87f825c1180a79db39946148332a3f4339a3971babecce7b139aa47cd2d4223",
+              "bytes": 10283
+            },
+            "notes": {
+              "sha256": "d04eb552bdf8ed7507dc27791253216a304230625297f72ac556f2faeb650d91",
+              "bytes": 5776
+            }
+          },
+          "wire_sha256": "2fc495d063450653e48d048821ae777221fa3bafabe5dc6561c694b5e87ba485",
+          "state": {
+            "percent": 7,
+            "files_sha256": {
+              "library.v1": "7f671f602b171f44b5371a92853297060dfe07b2b0dd8c5927aef545fb6ebeb6"
+            }
+          },
+          "png_sha256": "33aa68bb989f44c219ff82e0fe51f8d2c04e16421bf48edd013bc0b7f80b2d02"
+        }
+      },
+      "errors": {
+        "pg123.epub": "unexpected cover presence"
+      },
+      "gates": {
+        "inspect_new": true,
+        "inspect_warm": true,
+        "fresh_prose_png": true,
+        "page_find_with_cache": true,
+        "large": true,
+        "navigation_state": true,
+        "corpus": false
+      },
+      "corpus": {
+        "Jane Austen - Persuasion.txt": [
+          "Persuasion",
+          "Jane Austen",
+          "",
+          false
+        ],
+        "harbour 0.epub": [
+          "Rivers & Roads",
+          "Zo\u00eb Kay",
+          "One trip.",
+          false
+        ],
+        "harbour 8.epub": [
+          "Rivers & Roads",
+          "Zo\u00eb Kay",
+          "One trip.",
+          false
+        ],
+        "broken.epub": "rejected",
+        "invalid.txt": "rejected",
+        "too-big.txt": "rejected",
+        "txt": [
+          "text",
+          "page_save",
+          "highlight",
+          "view"
+        ],
+        "reopen_txt": [
+          "restored",
+          "unmark"
+        ],
+        "txt_percent": 17,
+        "read_harbour 0.epub": [
+          "river",
+          "forward",
+          "back"
+        ],
+        "read_harbour 8.epub": [
+          "river",
+          "forward",
+          "back"
+        ],
+        "weak_metadata": [
+          "text"
+        ],
+        "settings": [
+          "opening",
+          "focus",
+          "normal",
+          "theme",
+          "settings"
+        ],
+        "shelf": [
+          "opening",
+          "shelf",
+          "continue",
+          "recent",
+          "unread",
+          "finished",
+          "all"
+        ],
+        "across_books": [
+          "opening",
+          "all_books",
+          "find_elsewhere",
+          "jump"
+        ]
+      }
+    }
+  },
+  "generated_txt_sha256": "bb211011de5a6cbf328965db2782390a86f63eb4101ba5fcc0b3fe1ca08d4fb7",
+  "generated_txt_bytes": 876547,
+  "extended": true,
+  "block": "full",
+  "variant_parity": {
+    "progress/fresh": true,
+    "progress/warm": true,
+    "progress/navigation": true,
+    "progress/resume": true,
+    "same_corpus": true
+  },
+  "eligible": false,
+  "all_gates_passed": false
+}

@@ -1,0 +1,368 @@
+namespace reader
+
+priv fn epub_scanner(data: [u8]) -> xml.Scanner {
+    let scan = xml.Scanner.with_options(xml.Options { max_token_bytes: BOOK_ENTRY_LIMIT, max_attributes: 512 })
+    scan.push(data)
+    scan.finish()
+    scan
+}
+
+priv fn epub_attr(t: xml.Token, buf: [u8], key: str) -> str {
+    let .Some(a) = t.attr(buf, key) else { return "" }
+    a.value(buf)
+}
+
+priv fn epub_has(value: str, word: str) -> bool {
+    if value.len() > 4096 { return false }
+    for token in value.words_views() {
+        if token == word { return true }
+    }
+    false
+}
+
+// Named XHTML references found in EPUB 2 documents. XML handles numeric
+// references and its predefined five. Never load an external DTD.
+priv fn epub_entity(name: str) -> str {
+    match name {
+        "nbsp" | "ensp" | "emsp" | "thinsp" => " ",
+        "mdash" => "—", "ndash" => "–", "hellip" => "…",
+        "lsquo" => "‘", "rsquo" => "’", "ldquo" => "“", "rdquo" => "”",
+        "laquo" => "«", "raquo" => "»", "sbquo" => "‚", "bdquo" => "„",
+        "copy" => "©", "reg" => "®", "trade" => "™", "deg" => "°",
+        "bull" => "•", "middot" => "·", "dagger" => "†", "Dagger" => "‡",
+        "pound" => "£", "euro" => "€", "cent" => "¢", "times" => "×",
+        "frac12" => "½", "frac14" => "¼", "frac34" => "¾", "shy" => "­",
+        "eacute" => "é", "agrave" => "à", "auml" => "ä", "ouml" => "ö",
+        "uuml" => "ü", "ntilde" => "ñ", "szlig" => "ß", "ccedil" => "ç",
+        _ => "",
+    }
+}
+
+priv fn epub_run(t: xml.Token, buf: [u8]) -> str {
+    let raw = t.content(buf)
+    if t.kind is .Cdata { return std.text.from_utf8_lossy(raw) }
+    let start: u64 = 0
+    let out = ""
+    for i in 0..raw.len() {
+        if raw[i] != '&' { continue }
+        let end = i + 1
+        while end < raw.len() && end <= i + 10 && std.text.is_ascii_alnum(raw[end]) { end += 1 }
+        if end >= raw.len() || raw[end] != ';' { continue }
+        let named = epub_entity(std.text.from_utf8_lossy(raw[i + 1..end]))
+        if !named.is_empty() {
+            out.push(xml.decode(raw[start..i]))
+            out.push(named)
+            start = end + 1
+        }
+    }
+    if start == 0 { return xml.decode(raw) }
+    out.push(xml.decode(raw[start..raw.len()]))
+    out
+}
+
+priv fn epub_heading(tag: str) -> bool {
+    match tag {
+        "hgroup" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => true,
+        _ => false,
+    }
+}
+
+priv fn epub_break(tag: str) -> bool {
+    match tag {
+        "p" | "div" | "br" | "hr" | "section" | "article" | "main" | "aside"
+        | "li" | "dt" | "dd" | "pre" | "blockquote" | "address" | "tr" | "td" | "th"
+        | "header" | "footer" | "figure" | "figcaption" | "caption" => true,
+        _ => epub_heading(tag),
+    }
+}
+
+// Consume one element's contents, iteratively even for deeply nested input.
+// Used for labels, metadata, headings, and hidden subtrees.
+priv fn epub_inside(mut scan: xml.Scanner, collect: bool) -> str fails { xml.Error } {
+    let depth: u64 = 1
+    let text = ""
+    while scan.next()? is .Token(t) {
+        if t.kind is .StartTag && !t.named(scan.buffer(), "br") && !t.named(scan.buffer(), "img") && !t.named(scan.buffer(), "hr") { depth += 1 }
+        if t.kind is .EndTag {
+            depth -= 1
+            if depth == 0 { break }
+        }
+        if !collect { continue }
+        if t.kind is .Text | .Cdata {
+            text.push(epub_run(t, scan.buffer()))
+        } else if epub_break(std.text.from_utf8_lossy(t.local(scan.buffer()))) {
+            text.push(" ")
+        }
+    }
+    book_plain(text)
+}
+
+// Leafline's metadata interface joins HTML text nodes with spaces (even
+// before punctuation) and caps the result in Unicode scalars, not bytes.
+priv fn description_limit(s: str) -> str {
+    if s.len() <= 3000 { return s.clone() }
+    let count: u64 = 0
+    for (i, _) in s.char_indices() {
+        if count == 3000 { return s[..i].clone() }
+        count += 1
+    }
+    s.clone()
+}
+
+priv fn epub_description(s: str) -> str {
+    if !s.contains("<") { return description_limit(s) }
+    let scan = epub_scanner(s)
+    let text = ""
+    loop {
+        let .Token(t) = scan.next() ?? xml.Step.Eof else { break }
+        if t.kind is .Text | .Cdata {
+            text.push(" ")
+            text.push(epub_run(t, scan.buffer()))
+        }
+    }
+    description_limit(book_plain(text))
+}
+
+priv struct EpubPage {
+    doc_title: str = "",
+    heading: str = "",
+    blocks: Vec<str> = [],
+    figures: Vec<Figure> = [],
+    headings: Vec<u64> = [],
+    emphasis: Vec<Emphasis> = [],
+    anchors: Map<str, Spot> = Map.new(),
+    body: bool = false,
+    front: bool = false,
+}
+
+priv struct EpubRun {
+    text: str = "",
+    space: bool = false,
+    heading: bool = false,
+    group: u64 = 0,
+    bold: u64 = 0,
+    italic: u64 = 0,
+}
+
+// Normalize as we append, not after parsing. The offsets used for anchors,
+// search, and emphasis are all UTF-8 byte positions in this same string.
+priv fn epub_text_run(mut page: EpubPage, mut run: EpubRun, text: str) {
+    let start = run.text.len()
+    for c in text.chars() {
+        if std.text.is_whitespace(c) {
+            run.space = true
+        } else if c >= 32 && (c < 127 || c > 159) && c != 0xfeff && (c < 0x202a || c > 0x202e) {
+            if run.space && !run.text.is_empty() { run.text.push(" ") }
+            run.space = false
+            run.text.push_char(c)
+        }
+    }
+    if (run.bold > 0 || run.italic > 0) && start < run.text.len() {
+        page.emphasis.push(Emphasis { block: page.blocks.len(), start, end: run.text.len(), bold: run.bold > 0 })
+    }
+}
+
+priv fn epub_flush(mut page: EpubPage, mut run: EpubRun) {
+    run.space = false
+    if run.text.is_empty() { return }
+    if run.heading {
+        page.headings.push(page.blocks.len())
+        if page.heading.is_empty() { page.heading = book_short(run.text, 512) }
+    }
+    page.blocks.push(std.mem.take(mut run.text))
+}
+
+priv fn epub_anchor(mut page: EpubPage, run: EpubRun, t: xml.Token, buf: [u8]) {
+    let id = epub_attr(t, buf, "id")
+    if id.is_empty() && t.named(buf, "a") { id = epub_attr(t, buf, "name") }
+    if id.is_empty() || id.len() > 4096 { return }
+    page.anchors.insert(id, Spot { block: page.blocks.len(), offset: run.text.len() })
+}
+
+// Keep an hgroup as one heading, including its subtitle and ordinal. For
+// tables split rows, not cells. Empty XML elements never change style depth.
+priv fn epub_boundary(mut page: EpubPage, mut run: EpubRun, tag: str, kind: xml.TokenKind) {
+    let opening = kind is .StartTag
+    let closing = kind is .EndTag
+    if tag == "hgroup" {
+        if opening { run.group += 1 }
+        if closing && run.group > 0 { run.group -= 1 }
+    }
+    if tag == "td" || tag == "th" {
+        run.space = true
+    } else if epub_break(tag) {
+        if run.group == 0 || tag == "hgroup" {
+            epub_flush(mut page, mut run)
+            run.heading = opening && epub_heading(tag)
+        } else { run.space = true }
+    }
+    if tag == "b" || tag == "strong" {
+        if opening { run.bold += 1 }
+        if closing && run.bold > 0 { run.bold -= 1 }
+    }
+    if tag == "i" || tag == "em" || tag == "cite" {
+        if opening { run.italic += 1 }
+        if closing && run.italic > 0 { run.italic -= 1 }
+    }
+}
+
+priv fn epub_void(tag: str) -> bool {
+    match tag {
+        "img" | "br" | "hr" | "input" | "link" | "meta" | "source" | "wbr" => true,
+        _ => false,
+    }
+}
+
+priv fn epub_scan_page(data: [u8], base: str, cover: str) -> EpubPage fails { xml.Error } {
+    let page = EpubPage {}
+    let scan = epub_scanner(data)
+    let run = EpubRun {}
+    let head = false
+    while scan.next()? is .Token(t) {
+        if page.blocks.len() >= BOOK_BLOCK_LIMIT || page.anchors.len() > 200_000 || page.emphasis.len() > 200_000 {
+            fail xml.Error.TooLarge { at: t.start, cap: BOOK_BLOCK_LIMIT }
+        }
+        if page.figures.len() > BOOK_FIGURE_LIMIT { fail xml.Error.TooLarge { at: t.start, cap: BOOK_FIGURE_LIMIT } }
+        let buf = scan.buffer()
+        if t.kind is .Text | .Cdata {
+            if !head { epub_text_run(mut page, mut run, epub_run(t, buf)) }
+            continue
+        }
+        if !(t.kind is .StartTag | .EmptyTag | .EndTag) { continue }
+        let tag = std.text.from_utf8_lossy(t.local(buf)).ascii_lower_str()
+        let opening = t.kind is .StartTag
+        if tag == "head" { head = opening }
+        if tag == "title" && opening {
+            page.doc_title = book_short(epub_inside(mut scan, true)?, 512)
+            continue
+        }
+        if head { continue }
+        if !(t.kind is .EndTag) && (tag == "script" || tag == "style" || tag == "template" || tag == "noscript" || tag == "math"
+            || t.attr(buf, "hidden").is_some() || epub_attr(t, buf, "aria-hidden") == "true") {
+            if opening && !epub_void(tag) { let _ = epub_inside(mut scan, false)? }
+            continue
+        }
+        if opening && (tag == "body" || tag == "section" || tag == "article") {
+            let kind = epub_attr(t, buf, "type")
+            if epub_has(kind, "bodymatter") || epub_has(kind, "chapter") { page.body = true }
+            if epub_has(kind, "frontmatter") || epub_has(kind, "backmatter") { page.front = true }
+        }
+        epub_boundary(mut page, mut run, tag, t.kind)
+        if t.kind is .EndTag { continue }
+        let picture = tag == "svg" || tag == "img" || tag == "image" ||
+            (tag == "object" && epub_attr(t, buf, "type").starts_with("image/"))
+        if picture { epub_flush(mut page, mut run) }
+        epub_anchor(mut page, run, t, buf)
+        if tag == "li" { run.text.push("•"); run.space = true }
+        if tag == "svg" {
+            let (fig, alt) = epub_svg(mut scan, t, base)?
+            epub_picture(mut page, move fig, alt, cover)
+        } else if picture {
+            let attr = if tag == "img" { "src" } else if tag == "image" { "href" } else { "data" }
+            let fig = epub_source(base, epub_attr(t, buf, attr))
+            epub_picture(mut page, move fig, epub_attr(t, buf, "alt"), cover)
+        }
+    }
+    epub_flush(mut page, mut run)
+    page
+}
+
+priv fn epub_title_key(s: str) -> str {
+    let key = ""
+    for c in s.chars() {
+        if std.text.is_alphanumeric(c) { key.push_char(std.text.lower_char(c)) }
+    }
+    key
+}
+
+// The reader already displays the chapter title. Keep previously persisted
+// paragraph numbers, and retarget links to a removed heading to block zero.
+priv fn epub_strip_title(mut page: EpubPage, title: str) {
+    if page.blocks.len() < 2 || (!page.figures.is_empty() && page.figures[0].block == 0) { return }
+    let heading = !page.headings.is_empty() && page.headings[0] == 0
+    if page.blocks[0] != title && (!heading || epub_title_key(page.blocks[0]) != epub_title_key(title)) { return }
+    page.blocks.drop_front(1)
+    if heading { page.headings.drop_front(1) }
+    for at in mut page.headings { at -= 1 }
+    page.emphasis.retain { em => em.block != 0 }
+    for em in mut page.emphasis { em.block -= 1 }
+    for fig in mut page.figures { fig.block -= 1 }
+    page.anchors.for_each_mut { _, mut at =>
+        if at.block > 0 { at.block -= 1 } else { at.offset = 0 }
+    }
+}
+
+// Some EPUB 2 spines contain ordinary HTML, not well-formed XHTML. Retry
+// tokenization only on a syntax error, after quoting unquoted attributes,
+// expanding boolean attributes, and skipping raw script/style payloads.
+// Never repair invalid UTF-8 or bypass the scanner's size limits.
+priv fn epub_page(data: [u8], base: str = "", cover: str = "") -> EpubPage fails { xml.Error } {
+    match (try epub_scan_page(data, base, cover)) {
+        .Ok(page) => move page,
+        .Err(error) => {
+            if !(error is .Malformed { .. }) { fail error }
+            let .Ok(html) = try std.text.from_utf8_slice(data) else { fail error }
+            let fixed = epub_legacy_html(html)
+            if fixed.is_empty() || fixed.len() > BOOK_ENTRY_LIMIT { fail error }
+            epub_scan_page(fixed, base, cover)?
+        },
+    }
+}
+
+priv fn epub_legacy_html(s: str) -> str {
+    let lower = s.ascii_lower_str()
+    let out = ""
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        if out.len() > BOOK_ENTRY_LIMIT { return "" }
+        let tag = s.find_from("<", i) ?? n
+        out.push(s[i..tag])
+        if tag == n { break }
+        i = tag + 1
+        if i == n || std.text.is_ascii_space(s.byte(i)) { out.push("&lt;"); continue }
+        if !std.text.is_ascii_alpha(s.byte(i)) { out.push("<"); continue }
+        let first = i
+        while i < n && !std.text.is_ascii_space(s.byte(i)) && s.byte(i) != '>' && s.byte(i) != '/' { i += 1 }
+        let name = lower[first..i]
+        if name == "script" || name == "style" {
+            let close = lower.find_from("</$name", i) ?? n
+            let end = s.find_from(">", close) ?? n
+            i = end + 1
+            continue
+        }
+        out.push(s[tag..i])
+        while i < n {
+            while i < n && std.text.is_ascii_space(s.byte(i)) { i += 1 }
+            if i == n { break }
+            if s.byte(i) == '>' { out.push(">"); i += 1; break }
+            if s.byte(i) == '/' { out.push("/"); i += 1; continue }
+            let field = i
+            while i < n && !std.text.is_ascii_space(s.byte(i)) && s.byte(i) != '=' && s.byte(i) != '>' && s.byte(i) != '/' { i += 1 }
+            if field == i { return "" }
+            out.push(" ")
+            out.push(s[field..i])
+            while i < n && std.text.is_ascii_space(s.byte(i)) { i += 1 }
+            if i == n || s.byte(i) != '=' { out.push("=\"\""); continue }
+            i += 1
+            while i < n && std.text.is_ascii_space(s.byte(i)) { i += 1 }
+            if i == n { break }
+            let quote = s.byte(i)
+            let value = i
+            if quote == '"' || quote == 39 {
+                i += 1
+                while i < n && s.byte(i) != quote { i += 1 }
+                if i == n { return "" }
+                i += 1
+                out.push("=")
+                out.push(s[value..i])
+            } else {
+                while i < n && !std.text.is_ascii_space(s.byte(i)) && s.byte(i) != '>' { i += 1 }
+                out.push("=\"")
+                out.push(s[value..i])
+                out.push("\"")
+            }
+        }
+    }
+    out
+}

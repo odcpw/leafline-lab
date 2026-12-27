@@ -1,0 +1,109 @@
+namespace reader
+
+priv const ACTION_WATCH: u32 = 0x110000
+priv const ACTION_WATCH_SELECTED: u32 = 0x110001
+priv const ACTION_REMOVE: u32 = 0x110002
+priv const ACTION_NOTE: u32 = 0x110003
+
+priv fn context_items(mut d: Desk, filter: str) {
+    let p = d.promote
+    if p is .Read {
+        let at = action_passage(d).at
+        let saved = for m in d.lib.books[0].marks { if is_bookmark(m) && m.at == action_spot(d) { break true } } else { false }
+        if d.panel is .Context { command(mut d.options, if saved { "Remove bookmark" } else { "Bookmark here" }, "b", 'b', filter) }
+        if annotation(d, at).is_some() {
+            command(mut d.options, "Remove highlight and note", "", ACTION_NOTE, filter)
+        } else if d.panel is .Context { command(mut d.options, "Highlight", "h", 'h', filter) }
+        if d.panel is .Commands { return }
+        command(mut d.options, "Add or edit note…", "a", 'a', filter)
+        command(mut d.options, "Copy selection", "y", 'y', filter)
+        command(mut d.options, "Look up on Wiktionary ↗", "d", 'd', filter)
+        command(mut d.options, "Bookmarks", "m", 'm', filter)
+        command(mut d.options, "Highlights and notes", "H", 'H', filter)
+        command(mut d.options, "Contents", "c", 'c', filter)
+        command(mut d.options, "Focus mode", "f", 'f', filter)
+        command(mut d.options, "Find in book", "/", '/', filter)
+        command(mut d.options, "Bookshelf", "l", 'l', filter)
+    }
+    if !(p is .Read | .Keys) && !d.prior.is_empty() { command(mut d.options, "Open selection", "Enter", terminal.KEY_ENTER, filter) }
+    if p is .Files { command(mut d.options, "Toggle watch on current folder", "w", ACTION_WATCH, filter) }
+    if !(p is .Read) && d.prior_index < d.prior.len() {
+        let entry: view Choice = d.prior[d.prior_index]
+        if entry.folder && entry.label != ".." {
+            command(mut d.options, if p is .Settings { "Stop watching folder" } else { "Toggle watch on selected folder" }, "", ACTION_WATCH_SELECTED, filter)
+        }
+        if p is .Marks | .Notes { command(mut d.options, "Remove selected entry", "Del", ACTION_REMOVE, filter) }
+    }
+    if d.panel is .Context {
+        command(mut d.options, "Search all books", "s", 's', filter)
+        command(mut d.options, "Open book…", "o", 'o', filter)
+        command(mut d.options, "Reading settings", ",", ',', filter)
+    }
+}
+
+priv fn show_menu(mut d: Desk, kind: Panel, x: u64, y: u64) {
+    if d.panel is .Note | .Context | .Commands { return }
+    d.promote = d.panel
+    d.prior = std.mem.take(mut d.options)
+    d.prior_edit = std.mem.take(mut d.edit)
+    d.prior_index = d.selected
+    d.prior_filter = d.filtering
+    d.filtering = false
+    d.panel = kind
+    d.menu_x = x
+    d.menu_y = y
+    d.last_click = 0
+    commands(mut d)
+}
+
+priv fn restore_menu(mut d: Desk) {
+    d.panel = d.promote
+    d.options = std.mem.take(mut d.prior)
+    d.edit = std.mem.take(mut d.prior_edit)
+    d.selected = d.prior_index
+    d.filtering = d.prior_filter
+}
+
+priv fn menu_action(mut d: Desk, key: u32) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    restore_menu(mut d)
+    if key == terminal.KEY_ENTER { accept(mut d) }
+    else if key == ACTION_NOTE { clear_annotation(mut d) }
+    else if key == ACTION_REMOVE { remove_entry(mut d) }
+    else if key == ACTION_WATCH || key == ACTION_WATCH_SELECTED {
+        let path = if key == ACTION_WATCH { d.dir.clone() } else { d.options[d.selected].path.clone() }
+        watch_folder(mut d, path)
+    } else {
+        d.panel = .Read
+        d.filtering = false
+        reading_key(mut d, key)
+    }
+}
+
+priv fn filter_panel(mut d: Desk) {
+    d.selected = 0
+    let term = std.text.lower(d.edit.trim())
+    d.options.clear()
+    for choice in d.filters {
+        if term.is_empty() || std.text.lower(choice.label).contains(term) || std.text.lower(choice.hint).contains(term) {
+            d.options.push(choice.clone())
+        }
+    }
+}
+
+priv fn begin_filter(mut d: Desk) {
+    d.filters = std.mem.take(mut d.options)
+    d.edit.clear()
+    d.filtering = true
+    filter_panel(mut d)
+}
+
+priv fn after_edit(mut d: Desk) {
+    if d.filtering { filter_panel(mut d); return }
+    match d.panel {
+        .Filter => refresh_shelf(mut d),
+        .Commands | .Context => commands(mut d),
+        .Find => live_find(mut d),
+        .FindAll => reset_scan(mut d),
+        _ => (),
+    }
+}

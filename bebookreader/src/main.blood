@@ -1,0 +1,269 @@
+namespace reader
+
+priv const USAGE: str = "Leafline · Blood edition\n\nUsage: bebookreader [--library] [BOOK.epub|BOOK.txt]\n       bebookreader --inspect BOOK\n       bebookreader --preview COLSxROWS [BOOK]\n       bebookreader --sample\n\nNo argument resumes your latest book or opens The Wind in the Willows.\nPress ? for keys, Ctrl+K for commands, q to quit.\n"
+
+priv fn output(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(text) ?? return 1
+    0
+}
+
+priv fn problem(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bebookreader: ${terminal.sanitize(text)}")
+    1
+}
+
+priv fn graphical_input(mut d: Desk, ev: terminal.Event, sc: terminal.Screen, zones: Vec<Zone>, now: u64) -> bool
+    needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    if !d.opening.is_empty() && !(ev is .Resize) {
+        if ev is .Key { code, mods, .. } && mods & terminal.MOD_CTRL != 0 && (code == 'q' || code == 'c') { d.quit = true }
+        return false
+    }
+    match ev {
+        .Key { code, mods, kind, .. } => {
+            if kind == terminal.KEY_RELEASE { return false }
+            on_key(mut d, code, mods)
+        },
+        .Mouse { col, row, button, kind, mods, .. } => {
+            let x = col.to_u64()
+            let y = row.to_u64()
+            if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+                let down = kind == terminal.MOUSE_SCROLL_DOWN
+                if shelf_panel(d.panel) { shelf_scroll(mut d, down) }
+                else {
+                    for _ in 0..3 { on_key(mut d, if down { terminal.KEY_DOWN } else { terminal.KEY_UP }, 0) }
+                }
+            } else if kind == terminal.MOUSE_DRAG && button == 0 { drag_at(mut d, x, y) }
+            else if kind == terminal.MOUSE_PRESS && (button == 2 || button == 0) {
+                if shelf_panel(d.panel) { shelf_mouse(mut d, zones, x, y, mods, button == 2, now) }
+                else if button == 2 { context_click(mut d, zones, x, y) }
+                else { tap_at(mut d, zones, x, y, now) }
+            } else { return false }
+        },
+        .Paste { span } => {
+            let bytes = sc.rx.view_of()
+            if span.off.to_u64() <= bytes.len && span.len.to_u64() <= bytes.len - span.off.to_u64() {
+                let text = std.text.from_utf8_lossy(bytes[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])
+                type_text(mut d, text)
+            }
+        },
+        .Resize { .. } => reflow(mut d, sc.cols.to_u64(), sc.rows.to_u64()),
+        _ => (),
+    }
+    true
+}
+
+priv fn run_reader(mut d: Desk, shelf: bool) -> u8
+    needs { SystemFonts, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, std.tasks.Tasks } {
+    let requests = std.sync.Channel.new<Job>(1)
+    let results = std.sync.Channel.new<Completed>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move results)
+    d.background = std.tasks.Tasks.width() > 1
+    if !d.background { return event_loop(mut d, shelf, requests, results) }
+    scope {
+        let worker = fork { background(requests, results) }
+        let code = event_loop(mut d, shelf, requests, results)
+        requests.close()
+        let _ = std.tasks.Task.join(move worker)
+        code
+    }
+}
+
+priv fn event_loop(mut d: Desk, shelf: bool, requests: std.sync.Channel<Job>, results: std.sync.Channel<Completed>) -> u8
+    needs { SystemFonts, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    let h = terminal.Host.open()
+    defer terminal.Host.close(move h)
+    if !h.is_tty() { return problem("Open in a terminal, or use --preview 100x30") }
+    let size = h.size()
+    let sc = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, size.ws_col, size.ws_row)
+    reflow(mut d, sc.cols.to_u64(), sc.rows.to_u64())
+    if shelf { start_panel(mut d, .Shelf) }
+    let zones: Vec<Zone> = []
+    let images = Images {}
+    let native = kitty_enabled()
+    let buf = [0u8; 8192]
+    let rev: u64 = 0
+    let mode = d.lib.palette
+    let paper = load_paper(mode)
+    let next_theme = h.now() + 1500000000
+    let jobs = Desktop.new()
+    defer jobs.close()
+    let save_due: u64 = 0
+    let search_due: u64 = 0
+    let redraw = true
+    let busy = false
+    while !d.quit {
+        let now = h.now()
+        if mode != d.lib.palette || now >= next_theme {
+            mode = d.lib.palette
+            let updated = load_paper(mode)
+            if updated != paper { paper = updated; redraw = true }
+            next_theme = now + 1500000000
+        }
+        if !d.clipboard.is_empty() {
+            if desktop_copy(mut jobs, d.clipboard) { d.message = "Copying…" }
+            else {
+                let seq = terminal.clip_seq_for(d.clipboard, sc.caps.mux)
+                if !h.write(seq) { break }
+                d.message = "Sent to terminal clipboard"
+            }
+            d.clipboard.clear()
+        }
+        if !d.lookup.is_empty() {
+            d.message = desktop_word(mut jobs, d.lookup)
+            d.lookup.clear()
+        }
+        if !d.reveal.is_empty() {
+            d.message = desktop_reveal(mut jobs, d.reveal)
+            d.reveal.clear()
+        }
+        if d.viewer {
+            let png = if d.picture_viewer { desktop_png(d.picture.source.view_of()) } else { desktop_png(d.art.source.view_of()) }
+            d.message = desktop_picture(mut jobs, png.view_of())
+            if d.message.is_empty() { d.message = "Opened in image viewer" }
+            d.viewer = false
+        }
+        let notice = desktop_poll(mut jobs, h.now())
+        if !notice.is_empty() { d.message = move notice; redraw = true }
+        if d.delayed_search { d.delayed_search = false; search_due = now + 210000000 }
+        if busy && results.try_recv() is .Ok(done) {
+            apply_job(mut d, move done)
+            busy = false
+            redraw = true
+        }
+        if !busy && searching(d) && now >= search_due && (!d.background || d.scanned == 0 || d.lib.books[d.scanned].hidden) {
+            scan_next(mut d)
+            search_due = h.now() + 1000000
+            redraw = true
+        }
+        let scan = scan_due(d, now)
+        if rev > 0 && scan > 0 && scan <= now {
+            let before = scan_status(d)
+            if discover_step(mut d, now) {
+                refresh_shelf(mut d)
+                redraw = true
+            }
+            if shelf_panel(d.panel) && before != scan_status(d) { redraw = true }
+        }
+        if d.background && !busy && next_job(d, searching(d) && now >= search_due) is .Some(job) {
+            busy = requests.try_send(move job).is_ok()
+        }
+        if d.dirty && d.lib.warning.is_empty() {
+            if save_due == 0 { save_due = now + 320000000 }
+            if now >= save_due {
+                checkpoint(mut d)
+                save_due = if d.dirty { now + 3000000000 } else { 0u64 }
+                if d.dirty { redraw = true }
+            }
+        } else { save_due = 0 }
+        if redraw {
+            images.enabled = native && sc.caps.color == .Truecolor
+            set_native(mut d, images.enabled)
+            preload(mut d)
+            begin_tiles(mut images)
+            paint(mut sc.grid, mut images, mut zones, d, paper)
+            end_tiles(mut images)
+            if !images.send.is_empty() {
+                if !h.write(images.send) { break }
+                images.send.clear()
+            }
+            rev += 1
+            let bytes = sc.present(rev)
+            if !h.show(mut sc, bytes) { break }
+            redraw = false
+        }
+        let due = next_theme
+        if save_due > 0 { due = std.num.min(due, save_due) }
+        let watch = scan_due(d, h.now())
+        if watch > 0 { due = std.num.min(due, watch) }
+        if !busy && searching(d) { due = std.num.min(due, search_due) }
+        if busy { due = std.num.min(due, h.now() + 8000000) }
+        if desktop_busy(jobs) { due = std.num.min(due, h.now() + 20000000) }
+        h.sync_input_deadline(sc.wait_deadline(0))
+        let n = h.read(sc.wait_deadline(due), mut buf)
+        if n < 0 { break }
+        sc.keys_from_host(h)
+        loop {
+            let ev = sc.read_event(buf[..n.to_u64()])
+            if ev is .None { break }
+            if graphical_input(mut d, ev, sc, zones, h.now()) { redraw = true }
+            if d.quit { break }
+        }
+    }
+    let cleanup = discard_images(images)
+    if !cleanup.is_empty() { let _ = h.write(cleanup) }
+    checkpoint(mut d)
+    if d.dirty { 2 } else { 0 }
+}
+
+priv fn start() -> u8 needs { SystemFonts, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, std.tasks.Tasks } {
+    let args = std.os.args()
+    let file = ""
+    let shelf = false
+    let inspect = false
+    let sample = false
+    let positional = false
+    let cols: u64 = 0
+    let rows: u64 = 0
+    let i: u64 = 0
+    while i < args.len() {
+        let arg: view str = args[i]
+        i += 1
+        if !positional && arg == "--" { positional = true; continue }
+        if !positional && (arg == "-h" || arg == "--help") { return output(USAGE) }
+        if !positional && arg == "--version" { return output("bebookreader 0.2.0 · Blood 0.0.20\n") }
+        if !positional && arg == "--library" { shelf = true; continue }
+        if !positional && arg == "--sample" { sample = true; continue }
+        if !positional && arg == "--inspect" { inspect = true; continue }
+        if !positional && arg == "--preview" {
+            if i >= args.len() { return problem("Expected --preview COLSxROWS") }
+            let parts = args[i].split("x")
+            if parts.len() != 2 { return problem("Expected --preview COLSxROWS") }
+            cols = std.num.parse_u64(parts[0]) ?? 0
+            rows = std.num.parse_u64(parts[1]) ?? 0
+            if cols < 24 || cols > 400 || rows < 8 || rows > 150 { return problem("Use 24x8 to 400x150") }
+            i += 1
+            continue
+        }
+        if !positional && arg.starts_with("-") { return problem("Unknown option $arg · see --help") }
+        if !file.is_empty() || arg.is_empty() { return problem("Expected one book path") }
+        file = arg.to_owned()
+    }
+    if sample && !file.is_empty() { return problem("Choose a file or --sample") }
+    if inspect && (shelf || cols > 0 || (file.is_empty() && !sample)) { return problem("Expected --inspect BOOK") }
+    let lib = if inspect || cols > 0 { Library {} } else { load_library() }
+    let last = first_visible(lib)
+    let resume = !sample && file.is_empty() && !last.is_empty()
+    let path = if resume { last } else if file.is_empty() { sample_path() } else { absolute_path(file) }
+    let note = ""
+    let loaded = read_book(path)
+    if resume && loaded.is_err() {
+        shelf = true
+        note = "Could not resume last book · press l to choose another"
+        path = sample_path()
+        loaded = read_book(path)
+    }
+    let book = match loaded {
+        .Err(reason) => return problem("$reason: $path"),
+        .Ok(b) => move b,
+    }
+    if inspect { return output("${inspect_json(book)}\n") }
+    let d = if cols > 0 { make_desk(move lib, move book, path) } else { open_desk(move lib, move book, path) }
+    d.message = move note
+    if cols > 0 {
+        let grid = terminal.new_grid(cols, rows)
+        let zones: Vec<Zone> = []
+        reflow(mut d, cols, rows)
+        if shelf { d.dirty = false; start_panel(mut d, .Shelf) }
+        let images = Images {}
+        paint(mut grid, mut images, mut zones, d, load_paper(0))
+        return output(dump_screen(grid))
+    }
+    let code = run_reader(mut d, shelf)
+    if code == 2 { return problem("Your changes could not be saved. ${d.lib.warning}") }
+    code
+}
+
+pub fn main() -> u8 {
+    provide { SystemFonts, std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, std.tasks.PoolTasks } { start() }
+}

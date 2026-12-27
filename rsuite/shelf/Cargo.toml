@@ -1,0 +1,6 @@
+[package]
+name = "rsuite-shelf"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Private, typed snapshots of a Leafline bookshelf"

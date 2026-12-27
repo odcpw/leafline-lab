@@ -1,0 +1,80 @@
+namespace reader
+
+// Probe a selective byte, then compare the full candidate in place. Candidate
+// starts remain in reading order because the probe has a fixed query offset.
+priv struct ByteProbe {
+    at: u64 = 0,
+    lower: u8 = 0,
+    upper: u8 = 0,
+    long_s: bool = false,
+    kelvin: bool = false,
+}
+
+priv fn literal_probe(term: str) -> ByteProbe {
+    let p = ByteProbe {}
+    let best: u64 = 0
+    for i in 0..term.len() {
+        let b = std.text.ascii_lower(term.byte(i))
+        if b == 'k' { p.kelvin = true }
+        if b == 's' { p.long_s = true }
+        // Avoid common letters and whitespace when the query has a rarer
+        // anchor. Frequency only affects the amount of comparison work.
+        let score: u64 = match b {
+            'j' | 'q' | 'x' | 'z' => 4,
+            'b' | 'k' | 'v' | 'w' | 'y' => 3,
+            ' ' | 'e' | 't' | 'a' | 'o' | 'i' | 'n' => 1,
+            _ => 2,
+        }
+        if score > best {
+            best = score
+            p.lower = b
+            p.upper = std.text.ascii_upper(b)
+            p.at = i
+        }
+    }
+    p
+}
+
+priv fn find_bytes(s: [u8], term: str, probe: ByteProbe, from: u64) -> Option<(u64, u64)> {
+    if term.len() > s.len() - from { return .None }
+    let stop = s.len() - term.len() + probe.at + 1
+    let cursor = from + probe.at
+    while cursor < stop {
+        let hit = std.bytes.find_byte2(s, cursor, stop, probe.lower, probe.upper)
+        if hit == stop { break }
+        let start = hit - probe.at
+        let end = start + term.len()
+        if std.bytes.eq_ignore_ascii_case(s, start, end, term) { return .Some((start, end)) }
+        cursor = hit + 1
+    }
+    .None
+}
+
+/// Literal matches in reading order with UTF-8 byte offsets. Two non-ASCII
+/// scalars can fold onto ASCII letters. Use the existing Unicode matcher for
+/// those paragraphs, long needles and all non-ASCII queries.
+pub fn search_book(book: Book, query: str, limit: u64) -> Vec<Hit> {
+    let hits: Vec<Hit> = []
+    let term = query.trim_view()
+    if limit == 0 || term.is_empty() { return hits }
+    let needle = make_needle(term)
+    let fast = term.len() <= 128 && term.is_ascii()
+    let probe = if fast { literal_probe(term) } else { ByteProbe {} }
+    for chapter in 0..book.chapters.len() {
+        for block in 0..book.chapters[chapter].blocks.len() {
+            let s: view str = book.chapters[chapter].blocks[block]
+            if s.len() < needle.folded.len() { continue }
+            let direct = fast && !(probe.long_s && s.contains("ſ")) && !(probe.kelvin && s.contains("K"))
+            let from: u64 = 0
+            while from < s.len() {
+                let result = if direct { find_bytes(s, term, probe, from) } else { find_unicode(s, needle, from) }
+                let .Some((offset, end)) = result else { break }
+                let at = Spot { chapter, block, offset }
+                hits.push(Hit { at, end, preview: hit_preview(s, offset) })
+                if hits.len() >= limit { return hits }
+                from = end
+            }
+        }
+    }
+    hits
+}

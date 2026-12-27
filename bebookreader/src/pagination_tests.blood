@@ -1,0 +1,80 @@
+namespace reader
+
+test "pagination moves an entire plate to the next page when it cannot fit" {
+    let ch = Chapter {
+        title: "", blocks: ["First", "Next", "Plate", "End"],
+        figures: [Figure { block: 2, path: "plate.png" }],
+    }
+    let lines = layout_chapter(ch, 32, 6, Typeset {}, true, [(640, 480)])
+    assert lines.len() == 7 && lines[4].height == 4
+    assert visible_end(lines, 0, 6) == 4 && next_page(lines, 0, 6) == 4
+    assert visible_end(lines, 4, 6) == 7 && next_page(lines, 4, 6) == 7
+    let pages = page_starts(lines, 6)
+    assert pages == [0, 4]
+    assert page_index(pages, 0) == 0 && page_index(pages, 3) == 0
+    assert page_index(pages, 4) == 1 && page_index(pages, 6) == 1
+    // A turn from a search hit can fit more than one from the page boundary.
+    assert visible_end(lines, 2, 6) == 5 && next_page(lines, 2, 6) == 6
+    assert pages[page_index(pages, 6)] == 4
+}
+
+test "pagination skips all leading and paragraph gaps even on one-row screens" {
+    let ch = Chapter { title: "", blocks: ["abcd efgh ijkl", "lmn", "", "p"] }
+    let lines = typeset_chapter(ch, 4, Typeset { gap: 3, leading: 2 })
+    assert lines.len() == 13
+    assert page_starts(lines, 1) == [0, 2, 4, 8, 12]
+    assert page_starts(lines, 0) == [0, 2, 4, 8, 12]
+    assert page_starts(lines, 3) == [0, 4, 8, 12]
+    assert page_starts(lines, 5) == [0, 8]
+    assert page_starts(lines, 13) == [0]
+    assert page_index([0, 2, 4, 8, 12], 7) == 2
+}
+
+test "pagination covers every paragraph and illustration once across resizes" {
+    let ch = Chapter {
+        title: "", blocks: ["apples pears", "", "界 and företag", "a leaf", "Fin."],
+        figures: [Figure { block: 1, path: "a" }, Figure { block: 3, path: "b" }],
+    }
+    let dims: Vec<(u64, u64)> = [(720, 1700), (81, 55)]
+    let settings = Typeset { indent: 3, gap: 3, leading: 2 }
+    let widths: Vec<u64> = [1, 5, 16, 60]
+    for width in widths {
+        for height in 1..18 {
+            let lines = layout_chapter(ch, width, height, settings, true, dims)
+            let pages = page_starts(lines, height)
+            assert !pages.is_empty() && pages[0] == 0
+            let cursor: u64 = 0
+            for i in 0..pages.len() {
+                let start = pages[i]
+                let end = visible_end(lines, start, height)
+                assert start == cursor && end > start && !lines[start].gap()
+                let occupied: u64 = 0
+                for j in start..end {
+                    occupied += lines[j].height
+                    assert page_index(pages, j) == i
+                    if !lines[j].gap() {
+                        let anchor = Spot { block: lines[j].block, offset: lines[j].offset }
+                        assert locate_line(lines, anchor) == j
+                    }
+                }
+                assert occupied <= height
+                if end < lines.len() { assert occupied + lines[end].height > height }
+                cursor = next_page(lines, start, height)
+                for j in end..cursor { assert lines[j].gap() }
+            }
+            assert cursor == lines.len()
+        }
+    }
+}
+
+test "pagination clamps stale indices and never loops on a stale oversized plate" {
+    let empty = typeset_chapter(Chapter { title: "", blocks: [] }, 4, Typeset {})
+    assert page_starts(empty, 10) == [0] && next_page(empty, 0, 10) == 1
+    assert page_starts([], 3).is_empty() && page_index([], std.u64.MAX) == 0
+    let lines: Vec<Line> = [Line { block: 0, offset: 0, text: "", figure: .Some(0), height: 20 }]
+    assert !lines[0].gap()
+    assert visible_end(lines, 0, 2) == 0 && next_page(lines, 0, 2) == 1
+    assert visible_end(lines, std.u64.MAX, 2) == 1
+    assert next_page(lines, std.u64.MAX, std.u64.MAX) == 1
+    assert page_index([0, 7, 12], std.u64.MAX) == 2
+}

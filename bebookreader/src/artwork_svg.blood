@@ -1,0 +1,190 @@
+namespace reader
+
+// pkg/svg paints vector paths and transforms into a premultiplied canvas. Split
+// the drawing at embedded rasters, painting each layer onto the same white page
+// in document order so publisher lettering and translucent overlays survive.
+priv struct VectorTag {
+    name: str,
+    start: str,
+    token: xml.Token,
+    style: str,
+}
+
+priv fn vector_attr(t: xml.Token, src: [u8], key: str) -> str {
+    let .Some(a) = t.attr(src, key) else { return "" }
+    if a.value_end - a.value_start > 4096 { return "" }
+    a.value(src).trim()
+}
+
+priv fn vector_number(s: str, reference: f64, fallback: f64) -> f64 {
+    let length = s.len()
+    let factor = 1.0
+    if s.ends_with("%") {
+        length -= 1
+        factor = reference / 100.0
+    } else if length >= 2 && std.text.is_ascii_alpha(s.byte(length - 1)) && std.text.is_ascii_alpha(s.byte(length - 2)) {
+        length -= 2
+        let unit = s[length..s.len()].clone()
+        factor = match unit.ascii_lower_str() {
+            "px" => 1.0, "pt" => 96.0 / 72.0, "pc" => 16.0, "in" => 96.0,
+            "mm" => 96.0 / 25.4, "cm" => 96.0 / 2.54, _ => return fallback,
+        }
+    }
+    let n = std.num.parse_f64(s[..length]) ?? return fallback
+    if !n.is_finite() || std.f64.abs(n) > 1e7 { return fallback }
+    n * factor
+}
+
+priv fn valid_viewbox(box: str) -> bool {
+    let i: u64 = 0
+    for item in box.replace(",", " ").words_views() {
+        let n = std.num.parse_f64(item) ?? return false
+        if !n.is_finite() || (i >= 2 && n <= 0.0) { return false }
+        i += 1
+    }
+    i == 4
+}
+
+// probe_svg_viewport defaults to 300x150 on non-SVG inputs. Confirm that the
+// first element actually is an SVG with a natural size before trusting it.
+priv fn vector_size(bytes: [u8]) -> (u32, u32) {
+    if bytes.len() == 0 || bytes.len() > ART_BYTES { return (0, 0) }
+    let head = bytes[..std.num.min<u64>(bytes.len(), 8192)]
+    let scan = xml.Scanner.with_options(xml.Options { max_attributes: 256 })
+    scan.push(head)
+    scan.finish()
+    loop {
+        let .Token(t) = scan.next() ?? xml.Step.Eof else { return (0, 0) }
+        if t.kind is .Text {
+            if !std.text.from_utf8_lossy(t.content(head)).replace("\u{feff}", "").trim().is_empty() { return (0, 0) }
+            continue
+        }
+        if t.kind is .Pi | .Declaration | .Comment { continue }
+        if !t.named(head, "svg") || !(t.kind is .StartTag | .EmptyTag) { return (0, 0) }
+        let w = vector_attr(t, head, "width")
+        let h = vector_attr(t, head, "height")
+        let box = vector_attr(t, head, "viewBox")
+        if !box.is_empty() && !valid_viewbox(box) { return (0, 0) }
+        for side in [w, h] {
+            if box.is_empty() && (side.is_empty() || side.ends_with("%")) { return (0, 0) }
+            if !side.is_empty() && vector_number(side, 100.0, 0.0) <= 0.0 { return (0, 0) }
+        }
+        let vp = svg.probe_svg_viewport(head, 0, 0) ?? return (0, 0)
+        if vp.width > 8192 || vp.height > 8192 { return (0, 0) }
+        return (vp.width.to_u32(), vp.height.to_u32())
+    }
+}
+
+// Standard Ebooks uses e.g. path { fill: #fff } and .title-box { ... }.
+// Translate simple element, class and ID selectors to inline presentation.
+priv fn vector_rules(mut rules: Map<str, str>, css: str) {
+    if css.len() > 16384 { return }
+    for rule in css.split("}") {
+        let pair = rule.split_once("{") ?? continue
+        let value = pair.after.trim()
+        if value.len() > 512 || value.contains("\"") || value.contains("<") || value.contains("&") { continue }
+        for selector in pair.before.split(",") {
+            if rules.len() >= 128 { return }
+            rules.insert(selector.trim(), value.clone())
+        }
+    }
+}
+
+priv fn vector_tag(t: xml.Token, src: [u8], name: str, rules: Map<str, str>, mut resolved: str) -> str {
+    if !rules.is_empty() && t.attr(src, "style").is_none() {
+        let style = rules.get_cloned(name) ?? ""
+        let classes = vector_attr(t, src, "class")
+        for c in classes.words_views() {
+            if rules.get_view(".$c") is .Some(rule) && style.len() <= 1024 { style.push(";$rule") }
+        }
+        let id = vector_attr(t, src, "id")
+        if rules.get_view("#$id") is .Some(rule) { style.push(";$rule") }
+        if !style.is_empty() {
+            let end = if t.kind is .EmptyTag { t.end - 2 } else { t.end - 1 }
+            let tag = std.text.from_utf8_lossy(src[t.start..end])
+            tag.push(" style=\"$style\"")
+            tag.push(if t.kind is .EmptyTag { "/>" } else { ">" })
+            resolved = move style
+            return tag
+        }
+    }
+    std.text.from_utf8_lossy(src[t.start..t.end])
+}
+
+priv fn vector_flush(mut doc: str, stack: Vec<VectorTag>, vp: svg.Viewport, mut canvas: svg.Canvas) {
+    let i = stack.len()
+    while i > 0 {
+        i -= 1
+        doc.push("</${stack[i].name}>")
+    }
+    let ctx = svg.svg_context_new()
+    svg.render_svg_into(doc, vp, 0, false, mut canvas, mut ctx)
+    doc.clear()
+    for parent in stack { doc.push(parent.start) }
+}
+
+priv fn vector_pixels(src: [u8], w: u32, h: u32) -> image.Image
+    needs { SystemFonts } fails { svg.Error, xml.Error } {
+    let pen = FontPen {}
+    let vp = svg.probe_svg_viewport(src, w.to_u64(), h.to_u64())?
+    let canvas = svg.canvas_try_new(vp.width, vp.height)?
+    svg.canvas_clear(mut canvas, 0xffffffff)
+    let scan = xml.Scanner.with_options(xml.Options { max_attributes: 256 })
+    scan.push(src)
+    scan.finish()
+    let doc = ""
+    let stack: Vec<VectorTag> = []
+    let rules: Map<str, str> = Map.new()
+    let root = false
+    let nodes: u64 = 0
+    let images: u64 = 0
+    let pixel_budget: u64 = 16000000
+    let letters: u64 = 2048
+    while scan.next()? is .Token(t) {
+        nodes += 1
+        if nodes > 65536 || stack.len() > 128 || doc.len() > ART_BYTES { fail svg.Error.InvalidDimension }
+        if t.kind is .Text | .Cdata {
+            if stack.is_empty() { continue }
+            let parent = stack[stack.len() - 1].token
+            let content = t.content(src)
+            if parent.named(src, "style") && content.len() <= 16384 {
+                vector_rules(mut rules, std.text.from_utf8_lossy(content))
+            } else if (parent.named(src, "text") || parent.named(src, "tspan")) && content.len() <= 16384 {
+                let line = if t.kind is .Cdata { std.text.from_utf8_lossy(content) } else { xml.decode(content) }
+                font_letters(mut doc, stack, src, line, vp, mut canvas, mut letters, mut pen)
+            }
+            continue
+        }
+        if t.kind is .EndTag {
+            let tag = stack.pop() ?? fail svg.Error.InvalidDimension
+            if !std.bytes.eq(tag.token.qualified(src), t.qualified(src)) { fail svg.Error.InvalidDimension }
+            doc.push("</${tag.name}>")
+            continue
+        }
+        if !(t.kind is .StartTag | .EmptyTag) { continue }
+        if stack.is_empty() {
+            if root || !t.named(src, "svg") { fail svg.Error.InvalidDimension }
+            root = true
+        }
+        let name = std.text.from_utf8_lossy(t.qualified(src))
+        let start = ""
+        let style = vector_attr(t, src, "style")
+        if t.named(src, "image") {
+            images += 1
+            if images > 16 { fail svg.Error.InvalidDimension }
+            vector_flush(mut doc, stack, vp, mut canvas)
+            if !embedded_image(mut canvas, stack, src, t, vp, mut pixel_budget) { fail svg.Error.InvalidDimension }
+            if t.kind is .EmptyTag { continue }
+            name = "g"
+            start = "<g>"
+        } else {
+            start = vector_tag(t, src, name, rules, mut style)
+        }
+        doc.push(start)
+        if t.kind is .StartTag { stack.push(VectorTag { name, start, token: t, style }) }
+    }
+    if !root || !stack.is_empty() || doc.len() > ART_BYTES { fail svg.Error.InvalidDimension }
+    vector_flush(mut doc, stack, vp, mut canvas)
+    // White at the bottom guarantees alpha 255; no unpremultiplication needed.
+    image.Image { w, h, pixels: move canvas.pixels }
+}

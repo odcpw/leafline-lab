@@ -1,0 +1,133 @@
+namespace reader
+
+priv fn text_reads_as(path: str, raw: str, title: str, author: str) -> bool {
+    let .Ok(book) = decode_book(path, raw) else { return false }
+    book.title == title && book.author == author
+}
+
+test "metadata distinguishes placeholders and legacy IDs from real titles" {
+    for s in ["", "unknown", "Unknown Author", "Author Unknown", "\u{a0}UNKNOWN TITLE\u{2002}", "untitled",
+        "untitled book", "Untitled Document", "no title", "No Author", "n/a", "none", "null", " - "] {
+        assert book_unknown(s)
+        assert needs_metadata("1984", s)
+    }
+    for s in ["pandp12", "ab10", "abcdefghij123456", "PG7", "pG123456789", "a.TXT", "0Fa9".repeat(8), "b".repeat(64)] {
+        assert needs_metadata(s, "Eric Blair")
+        assert !book_unknown(s)
+    }
+    for s in ["1984", "PG", "ABC123", "a12", "ab1", "ab1234567", "abcdefghijk12", "Text.txt!", "B".repeat(31), "9".repeat(65)] {
+        assert !needs_metadata(s, "George Orwell")
+    }
+}
+
+test "TXT uses the first usable labels without removing them from the book" {
+    let raw = "\u{feff}\u{feff}Title : pandp12\r\nAuthor: N/A\rTITLE\t: Pride:   A Novel\naUtHoR : Anonymous\nTitle: Later\n\nStory"
+    match decode_book("Jane Doe - Another.txt", raw) {
+        .Ok(book) => {
+            assert book.title == "Pride: A Novel" && book.author == "Anonymous"
+            assert book.chapters[0].blocks.len() == 2
+            assert book.chapters[0].blocks[0] == "Title : pandp12 Author: N/A TITLE : Pride: A Novel aUtHoR : Anonymous Title: Later"
+            assert book.chapters[0].blocks[1] == "Story"
+        },
+        .Err(_) => assert false,
+    }
+    assert text_reads_as("Fallback.txt", "Title: Old.TXT\nTitle: 1984\nAuthor: Orwell", "1984", "Orwell")
+    assert text_reads_as("Fallback.txt", "*** START OF THE PROJECT GUTENBERG EBOOK\nTitle: Ignore\nAuthor: Ignore", "Fallback", "")
+}
+
+test "Project Gutenberg headers allow optional The, hyphens, mixed case and download suffixes" {
+    for kind in ["eBook", "E-BOOK", "eText", "E-text"] {
+        let raw = "The PROJECT\tGutenberg $kind of Émile, or Education,   BY  北村  (#123, March)"
+        assert text_reads_as("pg123.txt", raw, "Émile, or Education", "北村")
+    }
+    let header = "Project Gutenberg eBook of Emma, by Jane Austen"
+    assert text_reads_as("Fallback.txt", "x\ny\nz\na\nb\n$header", "Emma", "Jane Austen")
+    assert text_reads_as("Fallback.txt", "x\ny\nz\na\nb\nc\n$header", "Fallback", "")
+    assert text_reads_as("Fallback.txt", "Advert\nby John Doe\n$header", "Emma", "Jane Austen")
+    assert text_reads_as("Fallback.txt", "$header\nTitle: Other", "Other", "")
+    assert text_reads_as("Fallback.txt", "$header\nTitle: EM-MA!", "EM-MA!", "Jane Austen")
+    assert text_reads_as("Fallback.txt", "$header\nAuthor: Translator", "Emma", "Translator")
+}
+
+test "bylines need a plausible preceding title and author near the front" {
+    assert text_reads_as("Fallback.txt", "x\ny\n\nPoems\n\nBY J. O’Connor-Sá", "Poems", "J. O’Connor-Sá")
+    assert text_reads_as("Fallback.txt", "x\ny\nz\nPoems\nby John Doe", "Fallback", "")
+    assert text_reads_as("Fallback.txt", "Poems\nBy Jane Doe\nOther\nby John Doe", "Poems", "Jane Doe")
+    for title in ["ChApTeR I", "A sentence.", "Written:", "Wait!", "Who?", "é".repeat(76)] {
+        assert text_reads_as("Fallback.txt", "$title\nBy Ada Note", "Fallback", "")
+    }
+    for author in ["Anonymous", "the river", "J. Doe 2", "One Two Three Four Five Six Seven Eight", "Unknown Author", "Me & You"] {
+        assert text_reads_as("Fallback.txt", "Poems\nby $author", "Fallback", "")
+    }
+}
+
+test "opening scan counts raw bytes, physical lines and nonblank lines separately" {
+    let blanks = "\n".repeat(63)
+    assert text_reads_as("Fallback.txt", "${blanks}Title: Last", "Last", "")
+    assert text_reads_as("Fallback.txt", "$blanks\nTitle: Late", "Fallback", "")
+    let wide = " ".repeat(504)
+    assert text_reads_as("Fallback.txt", "${wide}Title: X", "X", "")
+    assert text_reads_as("Fallback.txt", "${wide}Title: XX", "Fallback", "")
+    assert text_reads_as("Fallback.txt", "Poems\n${wide}Title: XX\nby John Doe", "Fallback", "")
+    let long = "x".repeat(16_376)
+    assert text_reads_as("Fallback.txt", "$long\nTitle: X", "X", "")
+    assert text_reads_as("Fallback.txt", "$long\nTitle: XX", "Fallback", "")
+    let whitespace = "\u{a0}".repeat(9000)
+    assert text_reads_as("Fallback.txt", "$whitespace\nTitle: X", "X", "")
+}
+
+test "EPUB checks blocks across chapters only for missing or weak OPF metadata" {
+    let book = Book { title: "pg123", author: "Unknown", chapters: [
+        Chapter { title: "First", blocks: ["", "Title: Les Misérables"] },
+        Chapter { title: "Second", blocks: ["Author: Victor Hugo", "Text"] },
+    ] }
+    resolve_metadata("Jane Doe - Incorrect.epub", mut book)
+    assert book.title == "Les Misérables" && book.author == "Victor Hugo"
+    assert book.chapters[0].blocks[1] == "Title: Les Misérables"
+    assert book.chapters[1].blocks[0] == "Author: Victor Hugo"
+    book.title = "LES MISÉRABLES!"
+    book.author = ""
+    resolve_metadata("copy.epub", mut book)
+    assert book.title == "LES MISÉRABLES!" && book.author == "Victor Hugo"
+    book.title = "A Different Work"
+    book.author = ""
+    resolve_metadata("copy.epub", mut book)
+    assert book.title == "A Different Work" && book.author == ""
+    book.author = "Publisher"
+    resolve_metadata("copy.epub", mut book)
+    assert book.title == "A Different Work" && book.author == "Publisher"
+}
+
+test "filenames infer either name order, prefer matching evidence and use the last by" {
+    assert text_reads_as("Jane_Austen_-_Persuasion.txt", "Read.", "Persuasion", "Jane Austen")
+    assert text_reads_as("The Sea – Jean-Paul Noël.txt", "Read.", "The Sea", "Jean-Paul Noël")
+    assert text_reads_as("The Sea — Austen, Jane.txt", "Read.", "The Sea", "Austen, Jane")
+    assert text_reads_as("Stand by Me by Jane Doe.txt", "Read.", "Stand by Me", "Jane Doe")
+    assert text_reads_as("Jane Doe - Other.txt", "Title: Night", "Night", "")
+    assert text_reads_as("Cold Water - Jane Doe.txt", "Title: COLD-WATER!", "COLD-WATER!", "Jane Doe")
+    assert text_reads_as("Cold Water - Jane Doe.txt", "Author: JANE DOE", "Cold Water", "JANE DOE")
+    assert text_reads_as("Cold Water - Jane Doe.txt", "Read.", "Jane Doe", "Cold Water")
+    assert text_reads_as("Volume Two - The Sea.txt", "Read.", "Volume Two - The Sea", "")
+}
+
+test "strip only trailing format and version tags" {
+    assert text_reads_as("Title [PG] (Project_Gutenberg) [epub](TXT)[v2.1.0] [Retail].txt", "Read.", "Title", "")
+    assert text_reads_as("Title (v1..0) [V3].txt", "Read.", "Title (v1..0)", "")
+    assert text_reads_as("Title (v١.٢).txt", "Read.", "Title", "")
+    assert text_reads_as("Title [v²].txt", "Read.", "Title [v²]", "")
+    assert text_reads_as("Title [PG] (Part I).txt", "Read.", "Title [PG] (Part I)", "")
+    assert text_reads_as("[TXT].txt", "Read.", "Untitled book", "")
+}
+
+test "strip fIRC transfer IDs only in an inbox or on a strong filename signal" {
+    assert text_reads_as("/dl/firc/inbox/5-Night.txt", "Read.", "Night", "")
+    assert text_reads_as("firc/inbox/5-Jane_Doe_-_Night_[EPUB].txt", "Read.", "Night", "Jane Doe")
+    assert text_reads_as("/dl/notfirc/inbox/5-Night.txt", "Read.", "5-Night", "")
+    assert text_reads_as("/dl/firc//./inbox/5-Night.txt", "Read.", "Night", "")
+    assert text_reads_as("/dl/firc/link/../inbox/5-Night.txt", "Read.", "5-Night", "")
+    assert text_reads_as("firc/inbox/5- Night.txt", "Read.", "5- Night", "")
+    assert text_reads_as("firc/inbox/4294967296-Night.txt", "Read.", "4294967296-Night", "")
+    assert text_reads_as("123456-Jane Doe - Night.txt", "Read.", "Night", "Jane Doe")
+    assert text_reads_as("123456-Night.txt", "Read.", "123456-Night", "")
+    assert text_reads_as("12345-Jane Doe - Night.txt", "Read.", "12345-Jane Doe - Night", "")
+}

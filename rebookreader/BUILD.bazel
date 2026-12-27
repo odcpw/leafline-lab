@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "rebookreader",
+    o3 = True,
+    whole_program = True,
+    fallback = False,
+    large = True,
+    deps = [
+        "@rattle//library/std",
+        "//rattlesuite",
+    ],
+)

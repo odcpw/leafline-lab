@@ -1,0 +1,212 @@
+namespace reader
+
+priv fn grid_fixture(count: u64) -> Desk needs { SystemFonts } {
+    let book = Book { title: "Travel Diary", author: "Lou", chapters: [Chapter { title: "First", blocks: ["Front", "First line", "Last line"] }] }
+    let d = make_desk(Library {}, move book, "/travel.txt")
+    reflow(mut d, 90, 30)
+    d.lib.grid = true
+    d.lib.books[0].at = Spot { block: 2 }
+    d.lib.books[0].start = Spot { block: 1 }
+    d.lib.books[0].percent = 53
+    d.lib.books[0].added = 1
+    for i in 1..count {
+        d.lib.books.push(Volume { title: "Book $i", author: if i == 2 { "桜 Café" } else { "" },
+            path: "/book $i.txt", percent: 0, at: Spot {}, finished: i == 1, added: i + 1 })
+    }
+    d.dirty = false
+    init_shelf(mut d)
+    d
+}
+
+priv fn grid_key(mut d: Desk, key: u32) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    assert shelf_input(mut d, key, 0)
+}
+
+priv fn grid_type(mut d: Desk, text: str) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    for c in text.chars() { grid_key(mut d, c) }
+}
+
+priv fn grid_draw(d: Desk, mut zones: Vec<Zone>) -> str needs { SystemFonts } {
+    let g = terminal.new_grid(d.layout.cols, d.layout.rows)
+    let images = Images {}
+    paint_shelf(mut g, mut images, mut zones, d, colors(0, "", false))
+    for z in zones { assert z.x + z.w <= g.cols && z.y + z.h <= g.rows }
+    dump_screen(g)
+}
+
+priv fn grid_click(mut d: Desk, i: u64, mods: u8, right: bool, now: u64) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let zones: Vec<Zone> = []
+    let _ = grid_draw(d, mut zones)
+    for z in zones {
+        if z.tap is .Item(row) && row == i {
+            shelf_mouse(mut d, zones, z.x, z.y, mods, right, now)
+            return
+        }
+    }
+    assert false
+}
+
+test "shelf collections, author filter, details and back keep book identity" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        let d = grid_fixture(6)
+        let zones: Vec<Zone> = []
+        grid_key(mut d, terminal.KEY_TAB)
+        assert d.options.len() == 1 && d.options[0].id == 0
+        grid_key(mut d, terminal.KEY_TAB)
+        assert d.options[0].id == 5 && d.selected == 5
+        grid_key(mut d, terminal.KEY_TAB)
+        assert d.options.len() == 4 && d.options[0].id == 2
+        grid_key(mut d, terminal.KEY_TAB)
+        assert d.options.len() == 1 && d.options[0].id == 1
+        grid_key(mut d, terminal.KEY_TAB)
+        assert d.options.len() == 6 && d.selected == 1
+        assert shelf_input(mut d, terminal.KEY_TAB, terminal.MOD_SHIFT)
+        assert d.shelf.collection == 4
+        grid_key(mut d, terminal.KEY_TAB)
+        grid_type(mut d, "/cAFÉ")
+        assert d.options.len() == 1 && d.options[0].id == 2
+        grid_key(mut d, 'q')
+        assert d.options.is_empty() && !d.quit
+        grid_key(mut d, terminal.KEY_BACKSPACE)
+        assert d.options.len() == 1
+        assert shelf_input(mut d, 'u', terminal.MOD_CTRL)
+        d.edit = "unknown author"
+        refresh_shelf(mut d)
+        assert d.options.len() == 4
+        grid_key(mut d, terminal.KEY_ESCAPE)
+        grid_type(mut d, "i")
+        let text = grid_draw(d, mut zones)
+        assert d.panel is .Details && text.contains("Book details") && text.contains("/travel.txt") && text.contains("53%")
+        grid_type(mut d, "/loca")
+        assert d.options.len() == 1 && d.options[0].hint == "Location"
+        grid_key(mut d, terminal.KEY_ESCAPE)
+        grid_key(mut d, terminal.KEY_ESCAPE)
+        assert d.panel is .Shelf && d.options.len() == 6
+        grid_key(mut d, terminal.KEY_DOWN)
+        grid_key(mut d, ',')
+        assert d.panel is .Settings && return_shelf(mut d)
+        assert d.panel is .Shelf && d.selected == 3
+        grid_key(mut d, 'r')
+        assert d.rescan
+        grid_key(mut d, terminal.KEY_ESCAPE)
+        assert d.panel is .Read && !shelf_input(mut d, 'j', 0)
+    }
+}
+
+test "shelf grid geometry, paging, fallback initials, list, resizing and empty collections" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        let d = grid_fixture(42)
+        let zones: Vec<Zone> = []
+        let text = grid_draw(d, mut zones)
+        assert text.contains("Bookshelf") && text.contains("TD") && text.contains("53%")
+        assert text.contains("Finished") && text.contains("Unread") && text.contains("All books · 42 books")
+        assert shelf_visible(d).len() == 6
+        grid_key(mut d, 'j')
+        assert d.selected == 3
+        grid_key(mut d, terminal.KEY_RIGHT)
+        assert d.selected == 4
+        grid_key(mut d, terminal.KEY_PAGE_DOWN)
+        assert d.selected == 10 && shelf_visible(d)[0] == 6
+        grid_key(mut d, terminal.KEY_LEFT)
+        grid_key(mut d, 'k')
+        grid_key(mut d, terminal.KEY_PAGE_UP)
+        assert d.selected == 0
+        shelf_scroll(mut d, true)
+        grid_key(mut d, 'v')
+        assert d.dirty && !d.lib.grid && shelf_visible(d).is_empty()
+        assert grid_draw(d, mut zones).contains("100%  ·  Unknown author")
+        grid_key(mut d, 'j')
+        assert d.selected == 4
+        grid_key(mut d, 'v')
+        grid_key(mut d, 'G')
+        for (cols, rows) in [(24u64, 8u64), (35, 13), (36, 14), (46, 15), (64, 20), (120, 34), (400, 150)] {
+            reflow(mut d, cols, rows)
+            assert grid_draw(d, mut zones).contains("Book 41")
+            assert shelf_visible(d).len() <= 35
+            assert shelf_input(mut d, 'k', terminal.MOD_CTRL)
+            assert grid_draw(d, mut zones).contains("Continue")
+            grid_key(mut d, terminal.KEY_ESCAPE)
+        }
+        d.lib.books[0].finished = true
+        grid_key(mut d, terminal.KEY_TAB)
+        assert d.options.is_empty() && grid_draw(d, mut zones).contains("No matches.")
+        for key in [terminal.KEY_UP, terminal.KEY_DOWN, terminal.KEY_DELETE, terminal.KEY_ENTER] { grid_key(mut d, key) }
+        assert d.panel is .Shelf && d.selected == 0
+        grid_key(mut d, 'q')
+        assert d.quit
+    }
+}
+
+test "shelf bulk status, context actions and confirmed removal preserve files, position and notes" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        let d = grid_fixture(6)
+        std.sys.write_text("/travel.txt", "Travel")?
+        put_note(mut d.lib.books[0], Spot {}, "Opening", "Keep this note")
+        let original = d.lib.books[0].at
+        grid_click(mut d, 0, 0, false, 1)
+        grid_click(mut d, 2, terminal.MOD_SHIFT, false, 2)
+        assert d.shelf.chosen.len() == 3
+        grid_click(mut d, 1, terminal.MOD_CTRL, false, 3)
+        assert d.shelf.chosen.len() == 2
+        grid_click(mut d, 0, 0, true, 4)
+        assert d.panel is .ShelfActions && d.shelf.menu.targets.len() == 2
+        grid_click(mut d, 0, 0, false, 5)
+        assert d.lib.books[0].finished && d.lib.books[2].finished && d.lib.books[0].at == original
+        assert d.lib.books[0].percent == 53 && !d.position_dirty && d.dirty
+        assert shelf_input(mut d, terminal.KEY_F1 + 9, terminal.MOD_SHIFT)
+        grid_key(mut d, terminal.KEY_ENTER)
+        assert d.panel is .ConfirmShelf
+        grid_key(mut d, terminal.KEY_ENTER)
+        assert d.panel is .Shelf && d.lib.books[0].finished
+        assert shelf_input(mut d, 'k', terminal.MOD_CTRL)
+        grid_type(mut d, "unread mark")
+        assert d.shelf.menu.filtered.len() == 1
+        grid_key(mut d, terminal.KEY_ENTER)
+        assert d.panel is .ConfirmShelf
+        d.position_dirty = true
+        grid_key(mut d, 'j')
+        grid_key(mut d, terminal.KEY_ENTER)
+        assert d.panel is .Shelf && !d.position_dirty && d.here == Spot { block: 1 }
+        assert d.lib.books[0].percent == 0 && !d.lib.books[0].finished && !d.lib.books[2].finished
+        grid_key(mut d, terminal.KEY_DELETE)
+        grid_key(mut d, terminal.KEY_ESCAPE)
+        assert !d.lib.books[0].hidden
+        grid_key(mut d, terminal.KEY_DELETE)
+        grid_key(mut d, terminal.KEY_DOWN)
+        grid_key(mut d, terminal.KEY_ENTER)
+        assert d.options.len() == 4 && d.shelf.chosen.is_empty()
+        assert d.lib.books[0].hidden && d.lib.books[2].hidden && !d.lib.books[1].hidden
+        assert d.lib.books[0].marks[0].note == "Keep this note"
+        assert std.sys.Fs.read_text("/travel.txt")? == "Travel"
+    }
+}
+
+test "shelf refresh never retargets actions; missing, reveal and double-click open" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/test")
+        let d = grid_fixture(5)
+        change_collection(mut d, 2)
+        grid_key(mut d, 'g')
+        grid_key(mut d, ' ')
+        grid_key(mut d, terminal.KEY_DELETE)
+        d.lib.books[4].added = 0
+        d.lib.books[4].path = "/moved.txt"
+        refresh_shelf(mut d)
+        assert d.selected == 4
+        grid_key(mut d, 'j')
+        grid_key(mut d, terminal.KEY_ENTER)
+        assert d.lib.books[4].hidden && !d.lib.books[3].hidden
+        grid_key(mut d, terminal.KEY_ENTER)
+        assert d.panel is .Shelf && d.book.title == "Travel Diary" && d.message.contains("unavailable")
+        grid_click(mut d, 0, 0, true, 1)
+        grid_type(mut d, "folder show")
+        grid_key(mut d, terminal.KEY_ENTER)
+        assert d.reveal == "/book 3.txt"
+        std.sys.write_text("/book 3.txt", "An opening paragraph.")?
+        grid_click(mut d, 0, 0, false, 20)
+        grid_click(mut d, 0, 0, false, 440000020)
+        assert d.panel is .Shelf
+        grid_click(mut d, 0, 0, false, 450000020)
+        assert d.panel is .Read && d.lib.books[0].path == "/book 3.txt"
+    }
+}

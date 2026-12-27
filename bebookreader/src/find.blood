@@ -1,0 +1,71 @@
+namespace reader
+
+priv fn live_find(mut d: Desk) {
+    d.query = d.edit.trim()
+    d.hits = search_book(d.book, d.query, 500)
+    d.found = 0
+    d.options.clear()
+    d.selected = 0
+    for hit in d.hits {
+        let label = d.book.chapters[hit.at.chapter].title.clone()
+        d.options.push(Choice { label: hit.preview.clone(), hint: move label, target: hit.at })
+    }
+}
+
+priv fn collect_matches(mut list: Vec<Choice>, book: Book, term: str, volume: u64, limit: u64) {
+    let hits = search_book(book, term, limit)
+    for hit in hits {
+        let name = "${book.title} · ${book.chapters[hit.at.chapter].title}"
+        list.push(Choice { label: hit.preview.clone(), hint: name, id: volume, target: hit.at })
+    }
+}
+
+// Start a new generation on every edit. No old matches can leak into a new
+// query or reorder the shelf: opening a book replaces this desk entirely.
+priv fn reset_scan(mut d: Desk) {
+    d.shelf_term = d.edit.trim()
+    d.scanned = 0
+    d.skipped = 0
+    d.selected = 0
+    d.options.clear()
+    d.delayed_search = true
+}
+
+priv fn searching(d: Desk) -> bool {
+    d.panel is .FindAll && !d.shelf_term.is_empty() && d.scanned < d.lib.books.len() && d.options.len() < 500
+}
+
+priv fn scan_next(mut d: Desk) needs { std.sys.Fs } {
+    if !searching(d) { return }
+    let i = d.scanned
+    d.scanned += 1
+    if d.lib.books[i].hidden { return }
+    let limit = 500 - d.options.len()
+    if i == 0 {
+        collect_matches(mut d.options, d.book, d.shelf_term, i, limit)
+    } else {
+        let .Ok(book) = read_book(d.lib.books[i].path) else { d.skipped += 1; return }
+        collect_matches(mut d.options, book, d.shelf_term, i, limit)
+    }
+}
+
+priv fn open_result(mut d: Desk, index: u64) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let i = d.options[index].id
+    if i >= d.lib.books.len() || d.lib.books[i].hidden { d.message = "Book no longer on shelf"; return }
+    let at = d.options[index].target
+    let query = d.shelf_term.clone()
+    if i != 0 {
+        let path = d.lib.books[i].path.clone()
+        switch_book(mut d, path)
+        if !d.opening.is_empty() { d.pending_hit = .Some(at); return }
+        if d.panel is .FindAll { return }
+    }
+    land_result(mut d, at, query)
+}
+
+priv fn land_result(mut d: Desk, at: Spot, query: str) {
+    d.hits = search_book(d.book, query, 500)
+    d.query = query.clone()
+    if (d.hits.find_index { hit => hit.at == at }) is .Some(found) { follow_hit(mut d, found) }
+    else { d.panel = .Read; d.message = "Book changed · search again" }
+}

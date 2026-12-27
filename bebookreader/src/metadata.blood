@@ -1,0 +1,163 @@
+namespace reader
+
+// Reader-only metadata. Never rewrite the text used for positions and fingerprints.
+// std.text.trim handles ASCII only; whitespace at book boundaries can be Unicode.
+priv fn metadata_trim(s: str) -> view str {
+    let start = for (i, c) in s.char_indices() {
+        if !std.text.is_whitespace(c) { break i }
+    } else { s.len() }
+    let end = s.len()
+    while end > start {
+        let i = s.char_start_before(end)
+        if !std.text.is_whitespace(s.decode_char(i).c) { break }
+        end = i
+    }
+    s[start..end]
+}
+
+priv fn book_unknown(s: str) -> bool {
+    match metadata_trim(s).to_owned().ascii_lower_str() {
+        "" | "unknown" | "unknown author" | "author unknown" | "unknown title" | "untitled"
+        | "untitled book" | "untitled document" | "no author" | "no title" | "n/a" | "none" | "null" | "-" => true,
+        _ => false,
+    }
+}
+
+// Legacy text IDs such as pandp12 and PG1342 are weak. Numeric titles like 1984 aren't.
+priv fn book_weak_title(s: str) -> bool {
+    if book_unknown(s) || s.ascii_lower_str().ends_with(".txt") { return true }
+    let n = s.len()
+    if n >= 32 && n <= 64 && s.skip_bytes(0, std.text.is_ascii_hexdigit) == n { return true }
+    if n > 2 && std.text.ascii_lower(s.byte(0)) == 'p' && std.text.ascii_lower(s.byte(1)) == 'g'
+        && s.skip_bytes(2, std.text.is_ascii_digit) == n { return true }
+    let letters = s.skip_bytes(0, std.text.is_ascii_lower)
+    let digits = n - letters
+    letters >= 2 && letters <= 10 && digits >= 2 && digits <= 6 && s.skip_bytes(letters, std.text.is_ascii_digit) == n
+}
+
+priv fn needs_metadata(title: str, author: str) -> bool {
+    book_weak_title(title) || book_unknown(author)
+}
+
+priv fn metadata_key(s: str) -> str {
+    let key = std.text.with_capacity(s.len())
+    for c in s.chars() {
+        if std.text.is_alphanumeric(c) {
+            key.push_char(std.text.lower_char(c))
+            // Full lowercase of capital I with dot above expands to two scalars.
+            if c == 0x130 { key.push("\u{307}") }
+        }
+    }
+    key
+}
+
+// A byline or filename split needs stronger evidence than a labelled Author.
+priv fn book_name_like(s: str) -> bool {
+    let words = s.split_whitespace()
+    if words.len() < 2 || words.len() > 7 || book_unknown(s) { return false }
+    for c in s.chars() {
+        if !std.text.is_alphabetic(c) && c != ' ' && c != '.' && c != '-' && c != 39 && c != 0x2019 && c != ',' { return false }
+    }
+    for word in words {
+        match word.ascii_lower_str() {
+            "the" | "and" | "of" | "in" | "a" | "book" | "volume" | "part" | "chapter" => return false,
+            _ => (),
+        }
+    }
+    true
+}
+
+// Don't attach a guessed author to a different work (e.g. a series advert).
+priv fn metadata_fill(mut title: str, mut author: str, work: str, writer: str) {
+    if author.is_empty() && (title.is_empty() || work.is_empty() || metadata_key(title) == metadata_key(work)) {
+        author = writer.clone()
+    }
+    if title.is_empty() { title = work.clone() }
+}
+
+priv struct BookFront {
+    remaining: u64 = 64,
+    budget: u64 = 16_384,
+    nonblank: u64 = 0,
+    title: str = "",
+    author: str = "",
+    previous: str = "",
+    byline: Option<(str, str)> = .None,
+}
+
+// The line already has single spaces. Match without changing the original casing.
+priv fn gutenberg_header(line: str, lower: str) -> Option<(str, str)> {
+    let start: u64 = if lower.starts_with("the ") { 4 } else { 0 }
+    for prefix in ["project gutenberg ebook of ", "project gutenberg e-book of ", "project gutenberg etext of ", "project gutenberg e-text of "] {
+        if !lower[start..].starts_with(prefix) { continue }
+        let work = start + prefix.len()
+        let split = lower.find_from(", by ", work + 1) ?? return .None
+        let writer = split + 5
+        if writer == line.len() { return .None }
+        let end = line.find_from(" (#", writer + 1) ?? line.len()
+        return .Some((line[work..split].trim(), line[writer..end].trim()))
+    }
+    .None
+}
+
+priv fn byline_title(s: str) -> bool {
+    !s.is_empty() && s.len() <= 150 && !s.ends_with(".") && !s.ends_with(":") && !s.ends_with("!")
+        && !s.ends_with("?") && !s.ascii_lower_str().starts_with("chapter ")
+}
+
+// Count physical lines before skipping blanks, but charge bytes and number the
+// first few possible bylines only for nonblank lines. No whole-book line vector.
+priv fn front_line(mut front: BookFront, raw: str) {
+    front.remaining -= 1
+    if metadata_trim(raw).is_empty() { return }
+    if raw.len() > front.budget { front.remaining = 0; return }
+    front.budget -= raw.len()
+    front.nonblank += 1
+    if raw.len() > 512 { front.previous.clear(); return }
+    let line = book_plain(raw)
+    if line.starts_with("*** START") { front.remaining = 0; return }
+    if (try line.split_once(":")) is .Ok(pair) {
+        let value = pair.after.trim()
+        match pair.before.trim().ascii_lower_str() {
+            "title" if front.title.is_empty() && !book_weak_title(value) => front.title = value,
+            "author" if front.author.is_empty() && !book_unknown(value) => front.author = value,
+            _ => (),
+        }
+    }
+    if !front.title.is_empty() && !front.author.is_empty() { front.remaining = 0; return }
+    if front.nonblank <= 6 {
+        let lower = line.ascii_lower_str()
+        if gutenberg_header(line, lower) is .Some(pair) {
+            front.byline = .Some(move pair)
+        } else if front.nonblank <= 4 && front.byline.is_none() && lower.starts_with("by ")
+            && book_name_like(line[3..]) && byline_title(front.previous) {
+            front.byline = .Some((front.previous.clone(), line[3..].clone()))
+        }
+        front.previous = move line
+    }
+}
+
+priv fn resolve_front(path: str, move front: BookFront, mut book: Book) {
+    if front.byline is .Some((work, writer)) {
+        metadata_fill(mut front.title, mut front.author, work, writer)
+    }
+    metadata_fill(mut book.title, mut book.author, front.title, front.author)
+    book_filename(path, mut book.title, mut book.author)
+}
+
+// EPUB: first keep usable OPF fields, then look at blocks in reading order.
+// TXT feeds the same scanner raw lines before joining them into paragraphs.
+priv fn resolve_metadata(path: str, mut book: Book) {
+    if book_weak_title(book.title) { book.title.clear() }
+    if book_unknown(book.author) { book.author.clear() }
+    if !book.title.is_empty() && !book.author.is_empty() { return }
+    let front = BookFront {}
+    for chapter in book.chapters {
+        for block in chapter.blocks {
+            if front.remaining == 0 { break }
+            front_line(mut front, block)
+        }
+        if front.remaining == 0 { break }
+    }
+    resolve_front(path, move front, mut book)
+}

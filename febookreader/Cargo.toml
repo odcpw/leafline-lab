@@ -1,0 +1,56 @@
+[package]
+name = "febookreader"
+version = "0.1.0"
+edition = "2024"
+description = "Leafline, a keyboard-first ebook reader for Omarchy"
+
+[features]
+default = ["rsuite", "fsqlite"]
+shelf = ["dep:rsuite-shelf"]
+fsqlite = ["dep:fsqlite", "dep:asupersync", "dep:rustix", "dep:zerocopy"]
+franken-codec = ["frankensuite", "dep:fmn-codec"]
+frankensuite = ["original", "dep:frankensearch-index"]
+rsuite = ["dep:rsuite"]
+original = ["fsqlite", "dep:zip", "dep:percent-encoding", "dep:regex", "dep:base64"]
+
+[dependencies]
+fmn-codec = { git = "https://github.com/Dicklesworthstone/franken_manim", rev = "f2e7747ebc2a614697e3713390ece714f5632c2c", optional = true }
+# FrankenSearch enables these features on existing shared dependencies. Keep
+# identical builds of those dependencies across all three FrankenSQLite links.
+asupersync = { version = "=0.5.0", default-features = false, features = ["proc-macros"], optional = true }
+rustix = { version = "=1.1.5", default-features = false, features = ["thread"], optional = true }
+zerocopy = { version = "=0.8.66", default-features = false, features = ["derive"], optional = true }
+rsuite-shelf = { path = "../rsuite/shelf", optional = true }
+frankensearch-index = { version = "=0.4.0", default-features = false, optional = true }
+rsuite = { path = "../rsuite", optional = true, features = ["cover"] }
+serde_json = "1"
+f-suite-ui = { path = "../f-suite-ui" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+dirs = "6"
+ftui = { version = "=0.7.0", features = ["crossterm"] }
+fsqlite = { optional = true, version = "=0.4.10", default-features = false, features = ["async-api"] }
+roxmltree = "0.21"
+scraper = "0.24"
+ego-tree = "0.10"
+zip = { version = "8.6", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
+percent-encoding = { version = "2", optional = true }
+regex = { version = "1", optional = true }
+notify = "8"
+base64 = { version = "0.22", optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+unicode-segmentation = "1"
+unicode-width = "0.2"
+
+tempfile = "3"
+blake3 = "1"
+resvg = { version = "=0.50.0", default-features = false, features = ["raster-images", "text", "system-fonts"] }
+
+[dev-dependencies]
+zip = { version = "8.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true

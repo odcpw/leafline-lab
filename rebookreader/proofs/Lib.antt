@@ -1,0 +1,2 @@
+-- Discharge the Linux ioctl request and eight-byte winsize buffer obligations.
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

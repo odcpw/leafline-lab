@@ -1,0 +1,42 @@
+Package {
+    name: "reader"
+    entry: "reader.main"
+    toolchain: "0.0.20"
+    ffi: Ffi {
+        symbols: [
+            "cairo_image_surface_create_for_data",
+            "cairo_surface_status",
+            "cairo_surface_flush",
+            "cairo_surface_destroy",
+            "cairo_create",
+            "cairo_status",
+            "cairo_destroy",
+            "cairo_set_matrix",
+            "cairo_set_source_rgba",
+            "cairo_move_to",
+            "cairo_fill",
+            "pango_cairo_create_layout",
+            "g_object_unref",
+            "pango_font_description_new",
+            "pango_font_description_free",
+            "pango_font_description_set_family",
+            "pango_font_description_set_absolute_size",
+            "pango_font_description_set_weight",
+            "pango_font_description_set_style",
+            "pango_layout_set_font_description",
+            "pango_layout_set_text",
+            "pango_layout_get_size",
+            "pango_layout_get_baseline",
+            "pango_cairo_layout_path",
+        ]
+        linux: Link { libs: ["pangocairo-1.0", "pango-1.0", "gobject-2.0", "cairo"] }
+    }
+    deps: [
+        Dep { name: "zip", source: .Blood },
+        Dep { name: "xml", source: .Blood },
+        Dep { name: "image", source: .Blood },
+        Dep { name: "svg", source: .Blood },
+        Dep { name: "ui.tokens", source: .Blood },
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
+    ]
+}

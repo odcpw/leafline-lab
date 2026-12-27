@@ -1,0 +1,91 @@
+namespace reader
+
+test "jacket puts the upper and lower pixels into the same cell and leaves the margins alone" {
+    let art = make_jacket(b"P3\n2 2\n255\n255 0 0  0 255 0\n0 0 255  255 255 0\n")
+    let grid = terminal.new_grid(6, 7)
+    assert paint_jacket(mut grid, art, 2, 1, 2, 5)
+    assert terminal.cell_text(grid, 2, 3) == "▀"
+    assert terminal.cell_style(grid, 2, 3) == terminal.style_fg_bg(terminal.rgb(255, 0, 0), terminal.rgb(0, 0, 255))
+    assert terminal.cell_style(grid, 3, 3) == terminal.style_fg_bg(terminal.rgb(0, 255, 0), terminal.rgb(255, 255, 0))
+    assert terminal.cell(grid, 2, 2) == terminal.blank_cell()
+    assert terminal.cell(grid, 3, 4) == terminal.blank_cell()
+    assert terminal.verify_invariants(grid)
+}
+
+test "jacket fits a portrait to the panel height and respects grid clipping" {
+    let art = make_jacket(b"P3 1 2 255 10 20 30 10 20 30")
+    let grid = terminal.new_grid(18, 8)
+    assert paint_jacket(mut grid, art, 0, 0, 18, 8)
+    assert terminal.cell(grid, 4, 0) == terminal.blank_cell()
+    assert terminal.cell_text(grid, 5, 0) == "▀"
+    assert terminal.cell_text(grid, 12, 7) == "▀"
+    assert terminal.cell(grid, 13, 7) == terminal.blank_cell()
+    terminal.commit(mut grid)
+    assert paint_jacket(mut grid, art, 0, 0, 18, 8)
+    assert terminal.settle_damage(mut grid) == 0
+    terminal.clear(mut grid)
+    terminal.push_clip(mut grid, terminal.rect(0, 0, 4, 8))
+    assert !paint_jacket(mut grid, art, 0, 0, 18, 8)
+    assert !paint_jacket(mut grid, art, 1, 1, 0, 1)
+    assert !paint_jacket(mut grid, art, std.u64.MAX, 0, 1, 1)
+    assert paint_jacket(mut grid, art, 3, 7, 1, 1)
+    assert terminal.cell_text(grid, 3, 7) == "▀"
+}
+
+test "jacket preserves PNG alpha and ignores the RGB hidden behind transparent pixels" {
+    provide { SystemFonts } {
+        let source = image.Image { w: 2, h: 2, pixels: [
+            255, 0, 0, 255, 0, 255, 0, 0,
+            255, 0, 0, 255, 0, 255, 0, 0,
+        ] }
+        let art = make_jacket(image.png_encode(source)?)
+        let preview = image.decode(jacket_png(art), image.Caps {})?
+        assert preview.pixels[7] == 0
+        let grid = terminal.new_grid(1, 1)
+        assert paint_jacket(mut grid, art, 0, 0, 1, 1)
+        let style = terminal.cell_style(grid, 0, 0)
+        let .Rgb { r, g, b } = style.fg else { assert false; return }
+        // Allow a one-byte rounding difference at half opacity.
+        assert r >= 254 && g == b && g >= 127 && g <= 128
+        assert style.bg == style.fg
+    }
+}
+
+test "jacket scales JPEG previews and emits an aspect-preserving PNG" {
+    provide { SystemFonts } {
+        let source = image.Image { w: 214, h: 321, pixels: Vec.filled(214 * 321 * 4, 255) }
+        let art = make_jacket(image.jpeg_encode(source, 85)?)
+        let header = image.inspect(jacket_png(art), image.Caps {})?
+        assert header.format == .Png && header.w == 170 && header.h == 255
+        let grid = terminal.new_grid(70, 30)
+        assert paint_jacket(mut grid, art, 0, 0, 70, 30)
+        assert terminal.cell_text(grid, 15, 0) == "▀"
+        assert terminal.cell_text(grid, 54, 29) == "▀"
+        assert terminal.cell(grid, 55, 29) == terminal.blank_cell()
+    }
+}
+
+test "jacket limits apply to encoded bytes, each source dimension and the full raster" {
+    // P6 permits trailing data. The same image should decode right up to 8 MiB.
+    let cap: u64 = 8 * 1024 * 1024
+    let bytes: Vec<u8> = Vec.filled(cap + 1, 0)
+    let header = "P6 8192 1 255\n"
+    for i in 0..header.len() { bytes[i] = header.byte(i) }
+    assert make_jacket(bytes.view_of()[0..cap]).width == 8192
+    assert make_jacket(bytes).width == 0
+    bytes[6] = '3'
+    assert make_jacket(bytes.view_of()[0..cap]).width == 0
+    assert (try decode_jacket(b"P6 4096 4097 255\n")) is .Err(.PixelLimit { w: 4096, h: 4097 })
+}
+
+test "absent, unsupported and malformed covers have no pixels" {
+    provide { SystemFonts } {
+        let grid = terminal.new_grid(2, 1)
+        assert !paint_jacket(mut grid, Jacket {}, 0, 0, 2, 1)
+        assert jacket_png(make_jacket(b"")).is_empty()
+        assert jacket_png(make_jacket(b"<svg width='4' height='4'/>")).is_empty()
+        assert jacket_png(make_jacket(b"P6 4 4 255\n\xff")).is_empty()
+        assert jacket_png(make_jacket(b"\xff\xd8\xff")).is_empty()
+        assert !terminal.has_damage(grid)
+    }
+}

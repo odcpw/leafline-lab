@@ -1,0 +1,87 @@
+namespace reader
+
+// Never follow a filename or URL, including file:, ../ links and nested SVG.
+// The EPUB loader resolves archive-local resources into data URLs first.
+priv fn embedded_bytes(t: xml.Token, src: [u8]) -> Vec<u8> {
+    let .Some(attr) = t.attr(src, "href") else { return [] }
+    let url = attr.value(src).trim()
+    let pair = url.split_once(",") ?? return []
+    let mime = pair.before.ascii_lower_str()
+    if !mime.starts_with("data:image/") { return [] }
+    if !mime.ends_with(";base64") { return std.enc.percent_decode_bytes(pair.after) ?? [] }
+    let data = pair.after.replace("\n", "").replace("\r", "").replace("\t", "").replace(" ", "")
+    std.enc.base64_decode_vec(data, .Standard) ?? []
+}
+
+priv fn vector_transform(t: xml.Token, src: [u8]) -> svg.Transform {
+    let .Some(a) = t.attr(src, "transform") else { return svg.tf_identity() }
+    svg.parse_transform(src, svg.Span { start: a.value_start, end: a.value_end })
+}
+
+priv fn embedded_image(mut canvas: svg.Canvas, stack: Vec<VectorTag>, src: [u8], t: xml.Token,
+    vp: svg.Viewport, mut budget: u64) -> bool {
+    let tf = vp.root_tf
+    let opacity = 1.0
+    for parent in stack {
+        let token = parent.token
+        if token.named(src, "defs") || vector_attr(token, src, "display") == "none" { return true }
+        tf = svg.tf_mul(tf, vector_transform(token, src))
+        opacity *= std.num.clamp(vector_number(vector_attr(token, src, "opacity"), 1.0, 1.0), 0.0, 1.0)
+    }
+    tf = svg.tf_mul(tf, vector_transform(t, src))
+    let .Some(inverse) = tf.invert() else { return true }
+    opacity *= std.num.clamp(vector_number(vector_attr(t, src, "opacity"), 1.0, 1.0), 0.0, 1.0)
+    if opacity <= 0.0 || vector_attr(t, src, "display") == "none" { return true }
+    let data = embedded_bytes(t, src)
+    let .Some(head) = image.probe(data, image.Caps { max_pixels: budget }) else { return false }
+    if head.w > 8192 || head.h > 8192 { return false }
+    budget -= head.w.to_u64() * head.h.to_u64()
+    let x = vector_number(vector_attr(t, src, "x"), vp.ref_w, 0.0)
+    let y = vector_number(vector_attr(t, src, "y"), vp.ref_h, 0.0)
+    let w = vector_number(vector_attr(t, src, "width"), vp.ref_w, head.w.to_f64())
+    let h = vector_number(vector_attr(t, src, "height"), vp.ref_h, head.h.to_f64())
+    if w <= 0.0 || h <= 0.0 { return true }
+    let par = vector_attr(t, src, "preserveAspectRatio")
+    let dw = w
+    let dh = h
+    if par != "none" {
+        let sx = w / head.w.to_f64()
+        let sy = h / head.h.to_f64()
+        let scale = if par.contains("slice") { std.f64.max(sx, sy) } else { std.f64.min(sx, sy) }
+        dw = scale * head.w.to_f64()
+        dh = scale * head.h.to_f64()
+    }
+    let dx = x + (w - dw) * if par.contains("xMin") { 0.0 } else if par.contains("xMax") { 1.0 } else { 0.5 }
+    let dy = y + (h - dh) * if par.contains("YMin") { 0.0 } else if par.contains("YMax") { 1.0 } else { 0.5 }
+    // Filter to the displayed extent before sampling through the inverse transform.
+    let rw = std.num.clamp((dw * std.f64.sqrt(tf.a * tf.a + tf.b * tf.b)).round(), 1.0, 2400.0).to_u32()
+    let rh = std.num.clamp((dh * std.f64.sqrt(tf.c * tf.c + tf.d * tf.d)).round(), 1.0, 2400.0).to_u32()
+    let raster = raster_pixels(data, head, rw, rh) ?? return false
+    if head.format == .Jpeg && opacity == 1.0 && tf.b == 0.0 && tf.c == 0.0 && tf.a > 0.0 && tf.d > 0.0
+        && std.f64.abs(tf.a * dx + tf.e) < 0.5 && std.f64.abs(tf.d * dy + tf.f) < 0.5
+        && rw.to_u64() == canvas.width && rh.to_u64() == canvas.height {
+        canvas.pixels = move raster.pixels
+        return true
+    }
+    let alpha = (opacity * 255.0).round().to_u32()
+    let dst = canvas.pixels.slice_mut(0, canvas.width * canvas.height * 4)
+    let pixels: [u8] = raster.pixels
+    for row in 0..canvas.height {
+        for col in 0..canvas.width {
+            let p = inverse.apply(col.to_f64() + 0.5, row.to_f64() + 0.5)
+            if !(p.x >= x && p.x < x + w && p.y >= y && p.y < y + h) { continue }
+            let u = (p.x - dx) / dw
+            let v = (p.y - dy) / dh
+            if !(u >= 0.0 && u < 1.0 && v >= 0.0 && v < 1.0) { continue }
+            let sx = (u * rw.to_f64()).to_u64()
+            let sy = (v * rh.to_f64()).to_u64()
+            let at = (sy * rw.to_u64() + sx) * 4
+            let out = (row * canvas.width + col) * 4
+            let a = (pixels[at + 3].to_u32() * alpha + 127) / 255
+            for c in 0..3 {
+                dst[out + c] = ((pixels[at + c].to_u32() * a + dst[out + c].to_u32() * (255 - a) + 127) / 255).to_u8()
+            }
+        }
+    }
+    true
+}

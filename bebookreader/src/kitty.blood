@@ -1,0 +1,109 @@
+namespace reader
+
+/// Only use Unicode image placements on terminals known to implement them.
+/// A multiplexer can inherit the outer emulator's TERM_PROGRAM.
+pub fn kitty_enabled() -> bool needs { std.sys.Env } {
+    if std.sys.Env.var("BEBOOKREADER_NO_IMAGES").is_some()
+        || !(std.sys.Env.var("NO_COLOR") ?? "").is_empty()
+        || std.sys.Env.var("TMUX").is_some() || std.sys.Env.var("STY").is_some()
+        || std.sys.Env.var("ZELLIJ").is_some() { return false }
+    let term = std.sys.Env.var("TERM") ?? ""
+    let program = terminal.term_kind_from_name(std.sys.Env.var("TERM_PROGRAM") ?? "")
+    if term == "dumb" || term.starts_with("tmux") || term.starts_with("screen")
+        || program == .Tmux || program == .Screen || program == .Zellij { return false }
+    term == "xterm-ghostty" || term == "xterm-kitty" || program == .Ghostty || program == .Kitty
+}
+
+// First 128 coordinates in the Kitty graphics protocol's Unicode 6 table.
+// https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders
+priv const KITTY_MARKS: [u32; 128] = [
+    0x305, 0x30d, 0x30e, 0x310, 0x312, 0x33d, 0x33e, 0x33f,
+    0x346, 0x34a, 0x34b, 0x34c, 0x350, 0x351, 0x352, 0x357,
+    0x35b, 0x363, 0x364, 0x365, 0x366, 0x367, 0x368, 0x369,
+    0x36a, 0x36b, 0x36c, 0x36d, 0x36e, 0x36f, 0x483, 0x484,
+    0x485, 0x486, 0x487, 0x592, 0x593, 0x594, 0x595, 0x597,
+    0x598, 0x599, 0x59c, 0x59d, 0x59e, 0x59f, 0x5a0, 0x5a1,
+    0x5a8, 0x5a9, 0x5ab, 0x5ac, 0x5af, 0x5c4, 0x610, 0x611,
+    0x612, 0x613, 0x614, 0x615, 0x616, 0x617, 0x657, 0x658,
+    0x659, 0x65a, 0x65b, 0x65d, 0x65e, 0x6d6, 0x6d7, 0x6d8,
+    0x6d9, 0x6da, 0x6db, 0x6dc, 0x6df, 0x6e0, 0x6e1, 0x6e2,
+    0x6e4, 0x6e7, 0x6e8, 0x6eb, 0x6ec, 0x730, 0x732, 0x733,
+    0x735, 0x736, 0x73a, 0x73d, 0x73f, 0x740, 0x741, 0x743,
+    0x745, 0x747, 0x749, 0x74a, 0x7eb, 0x7ec, 0x7ed, 0x7ee,
+    0x7ef, 0x7f0, 0x7f1, 0x7f3, 0x816, 0x817, 0x818, 0x819,
+    0x81b, 0x81c, 0x81d, 0x81e, 0x81f, 0x820, 0x821, 0x822,
+    0x823, 0x825, 0x826, 0x827, 0x829, 0x82a, 0x82b, 0x82c,
+]
+
+// The placement and the grid must agree even when a panel clips the picture.
+priv fn kitty_cells(art: Jacket, id: u32, width: u64, height: u64) -> (u64, u64) {
+    if id == 0 || id > 0xffffff || art.width == 0 || art.height == 0 || width == 0 || height == 0 {
+        return (0, 0)
+    }
+    let limit = KITTY_MARKS.len()
+    jacket_cells(art, std.num.min(width, limit), std.num.min(height, limit))
+}
+
+/// The foreground carries the 24-bit image ID. Both combining marks are explicit
+/// so a diff can repaint any one cell without relying on its left neighbour.
+pub fn paint_kitty(mut grid: terminal.Grid, art: Jacket, id: u32, x: u64, y: u64,
+    width: u64, height: u64, bg: terminal.Color) -> bool {
+    let (cols, rows) = kitty_cells(art, id, width, height)
+    if cols == 0 || x >= grid.cols || y >= grid.rows { return false }
+    let left = x + (width - cols) / 2
+    let top = y + (height - rows) / 2
+    let area = terminal.rect_intersect(terminal.rect(left, top, cols, rows), grid.clip)
+    if terminal.rect_empty(area) { return false }
+    let style = terminal.style_fg_bg(terminal.hex_color(id), bg)
+    let first_row = area.y.to_u64() - top
+    let first_col = area.x.to_u64() - left
+    for row in first_row..first_row + area.h.to_u64() {
+        for col in first_col..first_col + area.w.to_u64() {
+            let cell = "\u{10eeee}"
+            cell.push_scalar(KITTY_MARKS[row])
+            cell.push_scalar(KITTY_MARKS[col])
+            terminal.put_grapheme(mut grid, left + col, top + row, cell, style)
+        }
+    }
+    true
+}
+
+/// Updating a placement after resize does not require retransmitting its PNG.
+priv fn kitty_place(art: Jacket, id: u32, width: u64, height: u64) -> str {
+    let (cols, rows) = kitty_cells(art, id, width, height)
+    if cols == 0 { return "" }
+    "\x1b_Ga=p,U=1,i=$id,p=1,c=$cols,r=$rows,q=2;\x1b\\"
+}
+
+/// Direct PNG transfer followed by a virtual placement. 3,072 source bytes make
+/// 4,096 base64 bytes, so padding can occur only in the final command.
+pub fn kitty_upload(art: Jacket, id: u32, width: u64, height: u64) -> str needs { SystemFonts } {
+    let placement = kitty_place(art, id, width, height)
+    if placement.is_empty() { return "" }
+    // Modal and inline figures get the large preview. Rails and shelf tiles
+    // never need the full plate, even on a very wide screen.
+    let large = id == PLATE_ID || (id >= 0x140000 && id < 0x150000)
+    let png = if large { preview_png(art, 1800, 1800) } else { preview_png(art, 256, 384) }
+    if png.is_empty() { return "" }
+    let chunk: u64 = 3072
+    let packets = (png.len() + chunk - 1) / chunk
+    // Nine bytes of framing per packet, plus the transfer and placement headers.
+    let out = std.text.with_capacity(std.enc.base64_encoded_len(png.len(), .Standard) + 9 * packets + 128)
+    let at: u64 = 0
+    while at < png.len() {
+        let end = std.num.min(at + chunk, png.len())
+        out.push("\x1b_G")
+        if at == 0 { out.push("a=t,f=100,t=d,i=$id,q=2,") }
+        out.push(if end == png.len() { "m=0;" } else { "m=1;" })
+        std.enc.push_base64(mut out, png.view_of()[at..end], end - at, .Standard)
+        out.push("\x1b\\")
+        at = end
+    }
+    out.push(placement)
+    out
+}
+
+pub fn kitty_delete(id: u32) -> str {
+    if id == 0 || id > 0xffffff { return "" }
+    "\x1b_Ga=d,d=I,i=$id,q=2;\x1b\\"
+}

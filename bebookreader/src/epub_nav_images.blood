@@ -1,0 +1,187 @@
+namespace reader
+
+priv fn epub_data_image(src: str) -> Vec<u8> {
+    if !src.starts_with("data:image/") || src.len() > BOOK_ENTRY_LIMIT { return [] }
+    let .Ok(pair) = try src.split_once(",") else { return [] }
+    if pair.before.ends_with(";base64") {
+        let clean = pair.after.replace("\n", "").replace("\r", "").replace(" ", "").replace("\t", "")
+        return std.enc.base64_decode_vec(clean, .Standard) ?? []
+    }
+    std.enc.percent_decode_bytes(pair.after) ?? []
+}
+
+priv fn epub_source(base: str, source: str) -> Figure {
+    let src = source.trim_view()
+    if src.starts_with("data:image/") { return Figure { block: 0, path: "", embedded: epub_data_image(src) } }
+    let path = epub_href(base, src)
+    if path == base { return Figure { block: 0, path: "" } }
+    Figure { block: 0, path }
+}
+
+// Plates are independent blocks so that even adjacent unlabelled pictures
+// can be reached, bookmarked and turned separately by the terminal reader.
+priv fn epub_picture(mut page: EpubPage, move fig: Figure, alt: str, cover: str) {
+    if !cover.is_empty() && fig.path == cover { return }
+    if !fig.path.is_empty() || !fig.embedded.is_empty() {
+        fig.block = page.blocks.len()
+        page.figures.push(move fig)
+    }
+    let text = book_plain(alt)
+    page.blocks.push(if text.is_empty() { "[Illustration]" } else { "[$text]" })
+}
+
+priv fn epub_drawing(tag: str) -> bool {
+    match tag {
+        "path" | "rect" | "circle" | "ellipse" | "line" | "polygon" | "polyline" | "text"
+        | "use" | "foreignObject" | "tspan" | "textPath" => true,
+        _ => false,
+    }
+}
+
+// Isolate the complete inline SVG, including inherited namespaces. Unwrap
+// simple local image viewports; retain all paths/labels on real drawings.
+priv fn epub_svg(mut scan: xml.Scanner, root: xml.Token, base: str) -> (Figure, str) fails { xml.Error } {
+    let depth: u64 = if root.kind is .EmptyTag { 0 } else { 1 }
+    let src = ""
+    let alt = epub_attr(root, scan.buffer(), "aria-label")
+    let drawing = false
+    while depth > 0 {
+        let .Token(t) = scan.next()? else { fail xml.Error.Truncated { at: root.start } }
+        if t.kind is .EndTag { depth -= 1 }
+        if !(t.kind is .StartTag | .EmptyTag) { continue }
+        let tag = std.text.from_utf8_lossy(t.local(scan.buffer()))
+        if tag == "image" {
+            if !src.is_empty() { drawing = true }
+            src = epub_attr(t, scan.buffer(), "href")
+        } else if epub_drawing(tag) { drawing = true }
+        if t.kind is .StartTag {
+            if tag == "title" && alt.is_empty() { alt = epub_inside(mut scan, true)? }
+            else { depth += 1 }
+        }
+    }
+    if !drawing && !src.is_empty() && !src.trim_view().starts_with("data:") {
+        return (epub_source(base, src), alt)
+    }
+    let end = scan.offset()
+    let buf = scan.buffer()
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(buf[root.start..root.name_end])
+    if root.attr_qualified(buf, "xmlns").is_none() { out.push_str(" xmlns=\"http://www.w3.org/2000/svg\"") }
+    if !root.prefix(buf).is_empty() {
+        let prefix = std.text.from_utf8_lossy(root.prefix(buf))
+        if root.attr_qualified(buf, "xmlns:$prefix").is_none() { out.push_str(" xmlns:$prefix=\"http://www.w3.org/2000/svg\"") }
+    }
+    if root.attr_qualified(buf, "xmlns:xlink").is_none() && std.text.from_utf8_lossy(buf[root.start..end]).contains("xlink:") {
+        out.push_str(" xmlns:xlink=\"http://www.w3.org/1999/xlink\"")
+    }
+    out.push_bytes(buf[root.name_end..end])
+    (Figure { block: 0, path: "", embedded: out.into_vec() }, alt)
+}
+
+priv fn epub_image_source(data: [u8]) -> str fails { xml.Error } {
+    let scan = epub_scanner(data)
+    let src = ""
+    while scan.next()? is .Token(t) {
+        if !(t.kind is .StartTag | .EmptyTag) { continue }
+        let buf = scan.buffer()
+        if t.named(buf, "image") {
+            if !src.is_empty() { return "" }
+            src = epub_attr(t, buf, "href")
+        } else if t.named(buf, "img") { return epub_attr(t, buf, "src") }
+        else if t.named(buf, "object") && epub_attr(t, buf, "type").starts_with("image/") { return epub_attr(t, buf, "data") }
+        else if epub_drawing(std.text.from_utf8_lossy(t.local(buf))) { return "" }
+    }
+    src
+}
+
+priv fn epub_image_mime(path: str) -> str {
+    match (std.path.extension(path) ?? "").ascii_lower_str() {
+        "jpeg" | "jpg" | "jpe" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => "",
+    }
+}
+
+// SVG renderers receive a self-contained document, never an external
+// resolver. Copy all surrounding geometry and publisher typography verbatim.
+// Charge repeated references to the same entry against one shared budget.
+priv fn epub_link_images(archive: zip.Archive, opts: zip.Options, base: str, move data: Vec<u8>, mut budget: u64) -> Vec<u8> {
+    let scan = epub_scanner(data)
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let linked: u64 = 0
+    loop {
+        let .Ok(step) = try scan.next() else { return [] }
+        let .Token(t) = step else { break }
+        if !(t.kind is .StartTag | .EmptyTag) || !t.named(scan.buffer(), "image") { continue }
+        let .Some(a) = t.attr(scan.buffer(), "href") else { continue }
+        let src = a.value(scan.buffer())
+        if src.trim_view().starts_with("data:image/") || src.starts_with("#") { continue }
+        out.push_bytes(scan.buffer()[at..a.value_start])
+        at = a.value_end
+        let key = epub_href(base, src.trim_view())
+        let mime = epub_image_mime(key)
+        if mime.is_empty() || key == base || linked >= 256 { continue }
+        let .Some(index) = archive.find(key) else { continue }
+        let size = archive.entries()[index].uncompressed_size
+        if size > budget || size > BOOK_ENTRY_LIMIT { continue }
+        if out.len() + 32 + std.enc.base64_encoded_len(size, .Standard) + data.len() - at > BOOK_ENTRY_LIMIT { continue }
+        linked += 1
+        budget -= size
+        let .Ok(bytes) = try archive.bytes_at(index, opts) else { continue }
+        out.push_str("data:$mime;base64,")
+        out.push_str(std.enc.base64_str(bytes, .Standard))
+    }
+    if at == 0 { return data }
+    out.push_bytes(scan.buffer()[at..data.len()])
+    out.into_vec()
+}
+
+// EPUB 2 guide covers often use an XHTML wrapper around a second SVG
+// viewport. Follow only ZIP-local references and bound the chain length.
+priv fn epub_cover(archive: zip.Archive, opts: zip.Options, path: str) -> Vec<u8> {
+    let key = path.clone()
+    for _ in 0..3 {
+        if key.is_empty() { break }
+        let .Ok(data) = try archive.bytes(key, opts) else { break }
+        let svg = (std.path.extension(key) ?? "").eq_ignore_ascii_case("svg")
+        if !svg && !epub_html(key) { return data }
+        let .Ok(source) = try epub_image_source(data) else { break }
+        let src = source.trim_view()
+        if src.is_empty() && svg {
+            let budget = BOOK_ENTRY_LIMIT
+            return epub_link_images(archive, opts, key, move data, mut budget)
+        }
+        if src.starts_with("data:image/") { return epub_data_image(src) }
+        let target = epub_href(key, src)
+        if target == key { break }
+        key = target
+    }
+    []
+}
+
+priv fn epub_image_digest(archive: zip.Archive, chapters: Vec<Chapter>) -> str {
+    for ch in chapters {
+        if ch.figures.is_empty() || ch.figures.len() != ch.blocks.len() { return "" }
+    }
+    let digest = std.hash.Blake3.new()
+    let info = std.bytes.Bytes.new()
+    for ch in chapters {
+        for fig in ch.figures {
+            if !fig.embedded.is_empty() {
+                digest.update(fig.embedded)
+            } else {
+                digest.update(fig.path)
+                if archive.find(fig.path) is .Some(index) {
+                    info.clear()
+                    info.push_u32_le(archive.entries()[index].crc32)
+                    info.push_u64_le(archive.entries()[index].uncompressed_size)
+                    digest.update(info)
+                }
+            }
+        }
+    }
+    std.enc.hex_32(digest.finish())
+}

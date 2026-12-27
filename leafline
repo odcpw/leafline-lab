@@ -1,0 +1,61 @@
+#!/usr/bin/env -S python3 -IBS
+"""Run and compare the local Leafline builds. Linux x86-64."""
+import argparse
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parent
+TOOLS = ROOT / 'bench'
+sys.path.insert(0, str(TOOLS))
+from builds import READERS, RATTLE
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest='command', required=True)
+    read = sub.add_parser('read', help='use a separate local profile per build')
+    read.add_argument('name', choices=READERS)
+    read.add_argument('arguments', nargs=argparse.REMAINDER, help='reader flags and book path')
+    check = sub.add_parser('compare', help='run isolated checks, optionally take paired measurements')
+    check.add_argument('--rounds', type=int, default=0, help='multiple of twice the reader count')
+    check.add_argument('--block', choices=['forward', 'reverse'], help='one half of a balanced run')
+    check.add_argument('--extended', action='store_true', help='also run generated EPUB, TXT and shelf cases')
+    check.add_argument('names', nargs='*', metavar='BUILD', help='defaults to all builds')
+    args = p.parse_args()
+    names = [args.name] if args.command == 'read' else (args.names or list(READERS))
+    if len(set(names)) != len(names):
+        p.error('supply each build only once')
+    for name in names:
+        if name not in READERS:
+            p.error(f'unknown build {name}, choose from ' + ', '.join(READERS))
+        if not os.access(ROOT / READERS[name], os.X_OK):
+            p.error(f'build {READERS[name]} first (see README.md)')
+    if args.command == 'compare':
+        command = [sys.executable, '-IBS', str(TOOLS / 'qualify.py'), '--book',
+                   str(ROOT / 'assets/the-wind-in-the-willows.epub'), '--rounds', str(args.rounds)]
+        if args.block:
+            command += ['--block', args.block]
+        if args.extended:
+            command.append('--extended')
+        for name in names:
+            command.extend(['--' + name, str(ROOT / READERS[name])])
+        os.execv(command[0], command)
+
+    os.umask(0o077)
+    for key, fallback in [('XDG_DATA_HOME', '.local/share'), ('XDG_CACHE_HOME', '.cache'),
+                          ('XDG_CONFIG_HOME', '.config'), ('XDG_STATE_HOME', '.local/state')]:
+        base = Path(os.environ.get(key, ''))
+        if not base.is_absolute():
+            base = Path.home() / fallback
+        os.environ[key] = str(base / 'leafline-lab' / args.name)
+    if args.name in RATTLE:
+        os.environ['REBOOKREADER_VARIANT'] = RATTLE[args.name]
+        path = ROOT / 'rebookreader/run'
+    else:
+        path = ROOT / READERS[args.name]
+    os.execv(path, [str(path), *args.arguments])
+
+
+if __name__ == '__main__':
+    main()

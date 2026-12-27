@@ -1,0 +1,248 @@
+namespace reader
+
+@derive(Copy, Eq)
+pub enum Panel { Read, Contents, Settings, Shelf, Filter, Details, ShelfActions, ConfirmShelf, Notes, Context, FindAll, Files, Marks, Find, Note, Path, Commands, Keys, Cover, Picture }
+
+@derive(Copy, Eq)
+pub struct Layout {
+    cols: u64 = 0, rows: u64 = 0,
+    top: u64 = 0, rail: u64 = 0,
+    x: u64 = 0, y: u64 = 0,
+    width: u64 = 1, height: u64 = 1,
+}
+
+pub struct Choice {
+    label: str,
+    hint: str = "",
+    id: u64 = 0,
+    path: str = "",
+    folder: bool = false,
+    target: Spot = Spot {},
+}
+
+pub struct Desk {
+    lib: Library,
+    book: Book,
+    art: Jacket,
+    generation: u64 = 1,
+    plate: u64 = 1,
+    picture: Jacket = Jacket {},
+    alt: str = "",
+    dimensions: Vec<(u64,u64)> = [],
+    pictures: Map<u64,Jacket> = Map.new(),
+    thumbs: Map<str,Jacket> = Map.new(),
+    archive: Option<zip.Archive> = .None,
+    pages: Vec<u64> = [],
+    prefix: Vec<u64> = [],
+    discovery: Discovery = Discovery {},
+    filters: Vec<Choice> = [],
+    filtering: bool = false,
+    from_files: bool = false,
+    promote: Panel = .Read,
+    prior: Vec<Choice> = [],
+    prior_edit: str = "",
+    prior_filter: bool = false,
+    prior_index: u64 = 0,
+    menu_x: u64 = 0,
+    menu_y: u64 = 0,
+    last_click: u64 = 0,
+    last_index: u64 = 0,
+    here: Spot,
+    back: Vec<Spot> = [],
+    lines: Vec<Line> = [],
+    row: u64 = 0,
+    layout: Layout = Layout {},
+    focus: bool = false,
+    panel: Panel = .Read,
+    native: bool = false,
+    rescan: bool = false,
+    position_dirty: bool = false,
+    viewer: bool = false,
+    picture_viewer: bool = false,
+    delayed_search: bool = false,
+    background: bool = false,
+    opening: str = "",
+    pending_hit: Option<Spot> = .None,
+    lookup: str = "",
+    reveal: str = "",
+    options: Vec<Choice> = [],
+    selected: u64 = 0,
+    shelf: ShelfView = ShelfView {},
+    dir: str = "",
+    edit: str = "",
+    hits: Vec<Hit> = [],
+    found: u64 = 0,
+    query: str = "",
+    scanned: u64 = 0,
+    skipped: u64 = 0,
+    shelf_term: str = "",
+    message: str = "",
+    selection: Passage = Passage {},
+    clipboard: str = "",
+    dirty: bool = false,
+    quit: bool = false,
+}
+
+pub fn layout_for(cols: u64, rows: u64, measure: u64, focus: bool, typeface: Typeset) -> Layout {
+    if cols < 24 || rows < 8 { return Layout { cols, rows, width: 20 } }
+    let top: u64 = if focus { 0 } else if rows >= 17 { 3 } else { 1 }
+    let rail: u64 = if !focus && cols >= 98 && rows >= 19 { std.num.clamp<u64>(cols / 4, 26, 35) } else { 0 }
+    let margin = std.num.min(typeface.margin, (cols - rail - 22) / 2)
+    let width = std.num.min<u64>(cols - rail - 2 * margin, std.num.clamp<u64>(measure, 32, 110))
+    let y = top + if rows >= 21 { 5 } else { 3 }
+    let height = rows - y - 2
+    Layout { cols, rows, top, rail, x: rail + (cols - rail - width) / 2, y, width, height }
+}
+
+priv fn clamp_spot(book: Book, at: Spot) -> Spot {
+    let chapter = std.num.min(at.chapter, book.chapters.len() - 1)
+    let ch: view Chapter = book.chapters[chapter]
+    if ch.blocks.is_empty() { return Spot { chapter } }
+    let block = std.num.min(at.block, ch.blocks.len() - 1)
+    let s: view str = ch.blocks[block]
+    Spot { chapter, block, offset: s.floor_char_boundary(std.num.min(at.offset, s.len())) }
+}
+
+priv fn active_toc(d: Desk) -> u64 {
+    let result: u64 = 0
+    let pos = d.here
+    for i in 0..d.book.toc.len() {
+        let at = d.book.toc[i].at
+        if at.chapter > pos.chapter || (at.chapter == pos.chapter && (at.block > pos.block || (at.block == pos.block && at.offset > pos.offset))) { break }
+        result = i
+    }
+    result
+}
+
+priv fn assemble(move lib: Library, move book: Book, move art: Jacket) -> Desk {
+    lib.width = std.num.clamp<u64>(lib.width, 32, 110)
+    lib.palette = lib.palette % 3
+    lib.typeset = normalized(lib.typeset)
+    let here = clamp_spot(book, lib.books[0].at)
+    let focus = lib.focus
+    let prefix: Vec<u64> = [0]
+    let bytes: u64 = 0
+    let synthesize = book.toc.is_empty()
+    for i in 0..book.chapters.len() {
+        if synthesize { book.toc.push(Destination { title: book.chapters[i].title.clone(), at: Spot { chapter: i } }) }
+        for block in book.chapters[i].blocks { bytes += block.len() + 1 }
+        prefix.push(bytes)
+    }
+    book.cover = []
+    Desk { here, focus, prefix, book: move book, art: move art, lib: move lib, dirty: true }
+}
+
+// Preview is deliberately independent of storage, content matching and cache writes.
+priv fn make_desk(move lib: Library, move book: Book, path: str) -> Desk needs { SystemFonts } {
+    open_volume(mut lib, path, book)
+    lib.books[0].at = Spot { chapter: book.start, block: book.start_block, offset: book.start_offset }
+    let art = artwork(book.cover.view_of())
+    assemble(move lib, move book, move art)
+}
+
+priv fn open_desk(move lib: Library, move book: Book, path: str) -> Desk needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let art = artwork(book.cover.view_of())
+    let thumb = cache_jacket(art, book.cover.view_of())
+    let _ = index_volume(mut lib, path, book, thumb, true)
+    let d = assemble(move lib, move book, move art)
+    d.dir = std.path.parent(path) ?? "."
+    if path == sample_path() {
+        let home = std.sys.Env.var("HOME") ?? "."
+        let downloads = downloads_folder()
+        d.dir = if (try std.sys.Fs.stat(downloads)) is .Ok(info) && info.kind is .Dir { downloads } else { home }
+    }
+    d
+}
+
+priv fn arrange(mut d: Desk) {
+    let l = d.layout
+    d.lines = layout_chapter(d.book.chapters[d.here.chapter], l.width, l.height, d.lib.typeset, d.native, d.dimensions)
+    d.pages = page_starts(d.lines, l.height)
+    d.row = locate_line(d.lines, d.here)
+}
+
+/// Locations persist as byte anchors, not screen page numbers.
+pub fn reflow(mut d: Desk, cols: u64, rows: u64) {
+    let l = layout_for(cols, rows, d.lib.width, d.focus, d.lib.typeset)
+    let change = d.lines.is_empty() || l.width != d.layout.width || l.height != d.layout.height
+    d.layout = l
+    if change { arrange(mut d) }
+}
+
+pub fn visible_at(d: Desk, row: u64) -> Spot {
+    let i = std.num.min<u64>(row, d.lines.len() - 1)
+    while i + 1 < d.lines.len() && d.lines[i].gap() { i += 1 }
+    Spot { chapter: d.here.chapter, block: d.lines[i].block, offset: d.lines[i].offset }
+}
+
+pub fn progress(d: Desk) -> u64 {
+    let here = d.here
+    let n = d.book.chapters.len()
+    if here.chapter + 1 == n && next_page(d.lines, d.row, d.layout.height) >= d.lines.len() { return 100 }
+    let done = d.prefix[here.chapter] + here.offset
+    for i in 0..here.block { done += d.book.chapters[here.chapter].blocks[i].len() + 1 }
+    std.num.min<u64>(100, done * 100 / std.num.max<u64>(1, d.prefix[n]))
+}
+
+pub fn checkpoint(mut d: Desk) needs { std.sys.Fs, std.sys.Env } {
+    if !d.dirty || d.lines.is_empty() { return }
+    if d.position_dirty {
+        let pct = progress(d)
+        d.lib.books[0].at = d.here
+        d.lib.books[0].percent = pct
+        d.position_dirty = false
+    }
+    if save_library(mut d.lib) { d.dirty = false }
+    else { d.message = "Library unavailable · changes not saved" }
+}
+
+pub fn go_to(mut d: Desk, at: Spot, remember: bool) {
+    let next = clamp_spot(d.book, at)
+    if remember && d.here != next {
+        if d.back.len() >= 128 { d.back = d.back.slice(64, 128) }
+        d.back.push(d.here)
+    }
+    let changed = d.here.chapter != next.chapter
+    d.selection = Passage {}
+    d.here = next
+    if changed {
+        d.dimensions.clear()
+        d.pictures.clear()
+        prepare_dimensions(mut d)
+        arrange(mut d)
+    } else { d.row = locate_line(d.lines, next) }
+    d.panel = .Read
+    d.shelf.away = false
+    d.position_dirty = true
+    d.dirty = true
+}
+
+pub fn set_row(mut d: Desk, row: u64) {
+    let at = visible_at(d, row)
+    go_to(mut d, at, false)
+}
+
+priv fn turn(mut d: Desk, ahead: bool, by_page: bool) {
+    let n = d.lines.len()
+    let c = d.here.chapter
+    let row = d.row
+    if ahead {
+        let pos = if by_page { next_page(d.lines, row, d.layout.height) } else { row + 1 }
+        while pos < n && d.lines[pos].gap() { pos += 1 }
+        if pos < n { set_row(mut d, pos) }
+        else if c + 1 < d.book.chapters.len() { go_to(mut d, Spot { chapter: c + 1 }, false) }
+        else { d.message = "End of book" }
+    } else if row > 0 {
+        let pos = row - 1
+        if by_page {
+            let page = page_index(d.pages, row)
+            pos = if row > d.pages[page] || page == 0 { d.pages[page] } else { d.pages[page - 1] }
+        }
+        while pos > 0 && d.lines[pos].gap() { pos -= 1 }
+        set_row(mut d, pos)
+    } else if c > 0 {
+        go_to(mut d, Spot { chapter: c - 1 }, false)
+        let last = if by_page { d.pages[d.pages.len() - 1] } else { d.lines.len() - 1 }
+        set_row(mut d, last)
+    } else { d.message = "Start of book" }
+}

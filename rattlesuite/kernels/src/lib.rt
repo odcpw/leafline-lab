@@ -1,0 +1,14 @@
+#![targets("x86_64-linux")]
+
+use core::slice::words::find_byte;
+
+/// Index of the first matching byte, or bytes.len(). No sentinel byte needed.
+#[total]
+pub fn find(bytes: &[u8], needle: u8) -> usize
+    ensures { result ≡ specs.first bytes.now needle }
+{
+    find_byte(needle, bytes).unwrap_or(bytes.len())
+}
+
+#[cfg(test)]
+mod tests;

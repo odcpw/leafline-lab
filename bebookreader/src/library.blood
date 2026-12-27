@@ -1,0 +1,111 @@
+namespace reader
+
+pub fn supported(path: str) -> bool {
+    let s = std.text.ascii_lower_str(path)
+    s.ends_with(".epub") || s.ends_with(".txt")
+}
+
+pub fn sample_path() -> str needs { std.sys.Fs } {
+    // Resolve the executable, not the current working directory or a launcher symlink.
+    let exe = std.sys.Fs.read_link("/proc/self/exe") ?? "bin/bebookreader"
+    let dir = std.path.parent(exe) ?? "."
+    let root = std.path.parent(dir) ?? "."
+    std.path.join(root, "assets/the-wind-in-the-willows.epub")
+}
+
+pub fn absolute_path(path: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let expanded = if path == "~" { std.sys.Env.var("HOME") ?? "." } else if path.starts_with("~/") {
+        std.path.join(std.sys.Env.var("HOME") ?? ".", path[2..].clone())
+    } else { path.clone() }
+    std.sys.Fs.resolve(expanded) ?? expanded.clone()
+}
+
+pub fn read_book(path: str) -> Result<Book, str> needs { std.sys.Fs } {
+    if !supported(path) { return .Err("Choose an EPUB or UTF-8 TXT file") }
+    let max: u64 = if std.text.ascii_lower_str(path).ends_with(".txt") { 8 } else { 128 }
+    let raw = try { std.sys.Fs.read_regular_bounded(path, max * 1048576)? } catch {
+        std.sys.IoError { .. } => return .Err("Cannot read book · check path, permissions and $max MiB limit"),
+    }
+    match decode_book(path, raw.view_of()) {
+        .Err(e) => .Err(move e),
+        .Ok(book) => if book.chapters.is_empty() { .Err("No readable chapters") } else { .Ok(move book) },
+    }
+}
+
+pub fn switch_book(mut d: Desk, path: str) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let full = absolute_path(path)
+    if d.background {
+        d.opening = full
+        d.message = "Opening book…"
+        return
+    }
+    let book = match read_book(full) {
+        .Err(e) => { d.message = move e; return },
+        .Ok(b) => move b,
+    }
+    load_desk(mut d, move book, full)
+}
+
+priv fn load_desk(mut d: Desk, move book: Book, full: str) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    checkpoint(mut d)
+    let background = d.background
+    let l = d.layout
+    let discovery = std.mem.replace(mut d.discovery, Discovery {})
+    let native = d.native
+    let lib = std.mem.replace(mut d.lib, Library {})
+    let serial = d.plate + 1
+    d = open_desk(move lib, move book, full)
+    d.background = background
+    d.plate = serial
+    d.generation = serial
+    d.discovery = move discovery
+    reflow(mut d, l.cols, l.rows)
+    set_native(mut d, native)
+}
+
+pub fn browse(mut d: Desk, folder: str) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(folder)? } catch {
+        std.sys.IoError { .. } => { d.message = "Cannot read this directory"; return },
+    }
+    let dirs: Vec<str> = []
+    let books: Vec<str> = []
+    for e in entries {
+        if e.hidden || e.name.starts_with(".") { continue }
+        if e.kind is .Dir { dirs.push(e.name.clone()) }
+        if e.kind is .File && supported(e.name) { books.push(e.name.clone()) }
+    }
+    dirs.sort_by { a, b => std.Ord.cmp(std.text.lower(a), std.text.lower(b)) }
+    books.sort_by { a, b => std.Ord.cmp(std.text.lower(a), std.text.lower(b)) }
+    d.panel = .Files
+    d.filtering = false
+    d.filters.clear()
+    d.dir = folder.clone()
+    d.options.clear()
+    d.selected = 0
+    d.edit = ""
+    if folder != "/" {
+        d.options.push(Choice { label: "..", hint: "Parent", folder: true, path: std.path.parent(folder) ?? "/" })
+    }
+    for name in dirs {
+        d.options.push(Choice { label: "$name/", hint: "Folder", path: std.path.join(folder, name), folder: true })
+    }
+    for name in books {
+        d.options.push(Choice { label: name.clone(), path: std.path.join(folder, name) })
+    }
+}
+
+@derive(std.Json)
+pub struct Inspection {
+    title: str, author: str, description: str, cover_path: str,
+    chapters: u64, contents: Vec<str>, start: u64,
+}
+
+pub fn inspect_json(book: Book) -> str needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let cover_path = cache_cover(book)
+    let contents: Vec<str> = []
+    for ch in book.chapters { contents.push(ch.title.clone()) }
+    std.json.encode(Inspection {
+        title: book.title.clone(), author: book.author.clone(), description: book.description.clone(),
+        cover_path: move cover_path, chapters: book.chapters.len(), contents: move contents, start: book.start,
+    })
+}

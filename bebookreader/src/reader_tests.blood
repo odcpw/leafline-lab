@@ -1,0 +1,237 @@
+namespace reader
+
+priv fn demo_desk() -> Desk needs { SystemFonts } {
+    let ch = Chapter { title: "I: A journey", blocks: ["桜 Café by the river", "A second line for a long test that goes on and on."] }
+    for i in 0..35 { ch.blocks.push("Another paragraph about butterflies $i.") }
+    let book = Book { title: "Travels", author: "J. Test", chapters: [move ch, Chapter { title: "Return", blocks: ["The end beside the river."] }] }
+    let d = make_desk(Library {}, move book, "/travel.txt")
+    reflow(mut d, 90, 20)
+    d
+}
+
+test "page turns, chapter boundaries, reflow and jump history" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        let d = demo_desk()
+        assert d.row == 0 && d.layout.height == 12 && d.layout.rail == 0
+        reading_key(mut d, ' ')
+        assert d.row == 12 && d.row == d.pages[1]
+        let location = d.here
+        reflow(mut d, 36, 19)
+        assert d.here == location && locate_line(d.lines, location) == d.row
+        assert d.layout.width == 30
+        reading_key(mut d, ']')
+        assert d.here.chapter == 1 && progress(d) == 100
+        reading_key(mut d, terminal.KEY_BACKSPACE)
+        assert d.here == location && d.back.is_empty()
+        reading_key(mut d, 'G')
+        let last = d.row
+        reading_key(mut d, ' ')
+        assert d.here.chapter == 1 && d.row == 0
+        reading_key(mut d, terminal.KEY_PAGE_UP)
+        assert d.here.chapter == 0 && d.row == last
+        reading_key(mut d, 'g')
+        reading_key(mut d, 'k')
+        assert d.row == 0 && progress(d) == 0
+        reading_key(mut d, 'f')
+        assert d.focus && d.layout.height == 14
+    }
+}
+
+test "live search, Unicode note edits and independent bookmark deletion" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        let d = demo_desk()
+        on_key(mut d, 'f', terminal.MOD_CTRL)
+        type_text(mut d, "river")
+        assert d.panel is .Find && d.options.len() == 2
+        on_key(mut d, terminal.KEY_DOWN, 0)
+        on_key(mut d, terminal.KEY_ENTER, 0)
+        assert d.here.chapter == 1 && d.here.offset == 19
+        on_key(mut d, 'N', 0)
+        assert d.here.chapter == 0 && d.found == 0
+        on_key(mut d, 'b', 0)
+        on_key(mut d, 'a', 0)
+        type_text(mut d, "éxample 👨‍👧")
+        on_key(mut d, terminal.KEY_BACKSPACE, 0)
+        on_key(mut d, terminal.KEY_ENTER, 0)
+        assert d.lib.books[0].marks.len() == 2 && d.lib.books[0].marks[1].note == "éxample"
+        on_key(mut d, 'm', 0)
+        assert d.panel is .Marks && d.options.len() == 1
+        on_key(mut d, terminal.KEY_DELETE, 0)
+        assert d.lib.books[0].marks.len() == 1 && d.lib.books[0].marks[0].note == "éxample"
+        on_key(mut d, terminal.KEY_ESCAPE, 0)
+        on_key(mut d, 'H', 0)
+        assert d.panel is .Notes && d.options.len() == 1
+        on_key(mut d, 'a', 0)
+        assert d.panel is .Note && d.edit == "éxample" && passage_text(d) == "river"
+        on_key(mut d, 'u', terminal.MOD_CTRL)
+        on_key(mut d, terminal.KEY_ENTER, 0)
+        assert d.lib.books[0].marks.len() == 1 && d.lib.books[0].marks[0].note.is_empty()
+        on_key(mut d, 'H', 0)
+        assert d.options.len() == 1 && d.options[0].label == "river"
+        on_key(mut d, terminal.KEY_DELETE, 0)
+        assert d.lib.books[0].marks.is_empty()
+    }
+}
+
+test "mouse words and reverse drag use graphemes and persist independent highlights" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/test")
+        let d = demo_desk()
+        let zones: Vec<Zone> = []
+        let g = terminal.new_grid(90, 20)
+        let images = Images {}
+        paint(mut g, mut images, mut zones, d, colors(0, "", false))
+        tap_at(mut d, zones, d.layout.x + 4, d.layout.y, 0)
+        assert passage_text(d) == "Café"
+        drag_at(mut d, d.layout.x + 1, d.layout.y)
+        assert passage_text(d) == "桜 Café"
+        reading_key(mut d, 'y')
+        assert d.clipboard == "桜 Café"
+        reading_key(mut d, 'h')
+        reading_key(mut d, 'b')
+        assert d.lib.books[0].marks.len() == 2
+        reading_key(mut d, 'b')
+        checkpoint(mut d)
+        let saved = load_library()
+        assert saved.books[0].marks.len() == 1
+        assert saved.books[0].marks[0].end == "桜 Café".len()
+        assert saved.books[0].at == Spot {}
+    }
+}
+
+test "responsive narrow, wide, short and tiny grids, empty results and command palette" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        let d = demo_desk()
+        let zones: Vec<Zone> = []
+        let images = Images {}
+        let p = colors(0, "accent = \"#123456\"", false)
+        assert p.accent == terminal.hex_color(0x123456)
+        for (cols, rows) in [(1u64, 2u64), (24, 8), (40, 12), (45, 17), (98, 19), (124, 37)] {
+            let g = terminal.new_grid(cols, rows)
+            reflow(mut d, cols, rows)
+            for kind in [Panel.Read, .Marks, .Note, .Commands, .Contents, .Keys, .Find, .Cover] {
+                start_panel(mut d, kind)
+                paint(mut g, mut images, mut zones, d, p)
+                if kind is .Read && cols >= 98 { assert dump_screen(g).contains("CONTENTS") }
+                for z in zones { assert z.x + z.w <= cols && z.y + z.h <= rows }
+            }
+        }
+        start_panel(mut d, .Commands)
+        type_text(mut d, "Focus")
+        assert d.options.len() == 1
+        on_key(mut d, terminal.KEY_ENTER, 0)
+        assert d.focus && d.panel is .Read
+    }
+}
+
+test "a failed open preserves the book, full shelf search skips missing files and jumps to a match" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/test")
+        let d = demo_desk()
+        std.sys.write_text("/bad.epub", "not an archive")?
+        switch_book(mut d, "/bad.epub")
+        assert !d.message.is_empty() && d.book.title == "Travels"
+        std.sys.write_text("/Blue sea.txt", "The waves and the tides.")?
+        d.lib.books.push(Volume { title: "Missing", author: "", path: "/no.txt", percent: 0, at: Spot {} })
+        d.lib.books.push(Volume { title: "Blue sea", author: "", path: "/Blue sea.txt", percent: 0, at: Spot {} })
+        on_key(mut d, 'l', 0)
+        on_key(mut d, '/', 0)
+        type_text(mut d, "blUE")
+        assert d.options.len() == 1 && d.options[0].path == "/Blue sea.txt"
+        on_key(mut d, terminal.KEY_ESCAPE, 0)
+        on_key(mut d, 's', 0)
+        type_text(mut d, "tides")
+        on_key(mut d, terminal.KEY_ENTER, 0)
+        while searching(d) { scan_next(mut d) }
+        assert d.options.len() == 1 && d.skipped == 1
+        on_key(mut d, terminal.KEY_ENTER, 0)
+        assert d.panel is .Read && d.here.offset == 18
+        assert d.lib.books[0].path == "/Blue sea.txt"
+    }
+}
+
+test "SVG plates are rasterized within the thumbnail budget" {
+    provide { SystemFonts } {
+        let icon: str = "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='450'><rect width='300' height='450' fill='red'/></svg>"
+        let picture = artwork(icon)
+        assert picture.width == 300 && picture.height == 450
+        assert picture.thumb.h == 160 && picture.thumb.w <= 107 && !jacket_png(picture).is_empty()
+    }
+}
+
+test "reading settings persist and never move the selected passage" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/test")
+        let d = demo_desk()
+        reading_key(mut d, ' ')
+        let spot = d.here
+        reading_key(mut d, ',')
+        for _ in 0..6 {
+            on_key(mut d, terminal.KEY_RIGHT, 0)
+            on_key(mut d, terminal.KEY_DOWN, 0)
+        }
+        assert d.lib.width == 74 && d.lib.palette == 1 && d.lib.typeset.leading == 2
+        assert d.lines[0].indent == 1 && d.lines[1].text.is_empty() && d.lines[2].text.is_empty()
+        assert d.here == spot && d.row == locate_line(d.lines, spot)
+        checkpoint(mut d)
+        let restored = load_library()
+        assert restored.typeset == Typeset { margin: 4, indent: 1, gap: 2, leading: 2 }
+        assert restored.books[0].at == spot
+    }
+}
+
+test "a word split by reflow, contractions and Han use paragraph rather than row boundaries" {
+    provide { SystemFonts } {
+        let d = demo_desk()
+        d.book.chapters[0].blocks[0] = "abcdefghijklmnopqrstuvwx1234567890 L’Écrivain 桜花"
+        reflow(mut d, 26, 26)
+        assert d.lines[1].offset > 0
+        select_word(mut d, 1, 2, false)
+        assert passage_text(d) == "abcdefghijklmnopqrstuvwx1234567890"
+        assert first_dictionary_word("…L’Écrivain!") == "L’Écrivain"
+        assert first_dictionary_word("桜花") == "桜"
+    }
+}
+
+test "settings filter, context actions, focus persistence and restore defaults retain folders" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/test")
+        let d = demo_desk()
+        d.lib.roots = ["/test/Books"]
+        on_key(mut d, 'f', 0)
+        checkpoint(mut d)
+        assert load_library().focus
+        on_key(mut d, terminal.KEY_F1 + 9, terminal.MOD_SHIFT)
+        assert d.panel is .Context && d.options[0].label == "Bookmark here"
+        on_key(mut d, terminal.KEY_ENTER, 0)
+        assert d.lib.books[0].marks.len() == 1
+        on_key(mut d, ',', 0)
+        on_key(mut d, '/', 0)
+        type_text(mut d, "catalogue")
+        assert d.options.len() == 1
+        on_key(mut d, terminal.KEY_ENTER, 0)
+        assert !d.lib.catalogue && d.rescan
+        on_key(mut d, terminal.KEY_END, 0)
+        on_key(mut d, terminal.KEY_ENTER, 0)
+        assert !d.focus && d.lib.catalogue && d.lib.grid && d.lib.roots.len() == 1
+        checkpoint(mut d)
+        let lib = load_library()
+        assert !lib.focus && lib.books[0].marks.len() == 1 && lib.roots[0] == "/test/Books"
+    }
+}
+
+test "a late search from another panel or query cannot displace current results" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        let d = demo_desk()
+        start_panel(mut d, .FindAll)
+        type_text(mut d, "river")
+        scan_next(mut d)
+        let job = Job { kind: .Search, path: "/stale.txt", index: 1, query: "lake" }
+        apply_job(mut d, Completed { job, matches: [Choice { label: "obsolete" }] })
+        assert d.options.len() == 2 && d.scanned == 1
+        start_panel(mut d, .Contents)
+        let old = Job { kind: .Search, path: "/stale.txt", index: 1, query: "river" }
+        apply_job(mut d, Completed { job: old, matches: [Choice { label: "obsolete" }] })
+        assert d.options.len() == 2 && d.options[0].label == "I: A journey"
+    }
+}

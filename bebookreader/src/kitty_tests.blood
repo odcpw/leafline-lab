@@ -1,0 +1,109 @@
+namespace reader
+
+test "Kitty graphics require a supported terminal outside multiplexers with images and color enabled" {
+    provide { std.sys.Env.Test } {
+        assert !kitty_enabled()
+        std.sys.Env.Test.set("TERM", "xterm-ghostty")
+        assert kitty_enabled()
+        std.sys.Env.Test.set("TERM", "xterm-kitty")
+        assert kitty_enabled()
+        std.sys.Env.Test.set("TERM", "xterm-256color")
+        assert !kitty_enabled()
+        std.sys.Env.Test.set("TERM_PROGRAM", "Ghostty")
+        assert kitty_enabled()
+        std.sys.Env.Test.set("TERM", "tmux-256color")
+        assert !kitty_enabled()
+        std.sys.Env.Test.set("TERM", "xterm-kitty")
+        for name in ["NO_COLOR", "BEBOOKREADER_NO_IMAGES", "TMUX", "STY", "ZELLIJ"] {
+            std.sys.Env.Test.set(name, "1")
+            assert !kitty_enabled()
+            std.sys.Env.Test.unset(name)
+        }
+    }
+}
+
+test "Kitty placeholder coordinates stay in the pooled one-cell grapheme through the ANSI diff" {
+    let art = make_jacket(b"P3 1 2 255 10 20 30 40 50 60")
+    let grid = terminal.new_grid(8, 5)
+    let paper = terminal.rgb(9, 10, 11)
+    assert paint_kitty(mut grid, art, 0x123456, 1, 1, 6, 3, paper)
+    let mark = "\u{10eeee}\u{30d}\u{30e}"
+    assert terminal.cell_text(grid, 4, 2) == mark
+    assert terminal.cell_width(grid, 4, 2) == 1
+    assert terminal.cell_style(grid, 4, 2) == terminal.style_fg_bg(terminal.rgb(18, 52, 86), paper)
+    assert terminal.pool_len(grid.pool) == 9
+    assert terminal.cell(grid, 1, 1) == terminal.blank_cell()
+    let encoder = terminal.new_encoder(false)
+    let out = std.bytes.Bytes.new()
+    let _ = terminal.diff(mut grid, mut encoder, mut out)
+    let ansi = out.to_str()?
+    assert ansi.contains("38;2;18;52;86")
+    assert ansi.contains(mark)
+    assert paint_kitty(mut grid, art, 0x123456, 1, 1, 6, 3, paper)
+    assert terminal.pool_len(grid.pool) == 9
+    out.clear()
+    assert terminal.diff(mut grid, mut encoder, mut out) == 0
+}
+
+test "Kitty upload and grid use the same dimensions even under clipping" {
+    provide { SystemFonts } {
+        let art = make_jacket(b"P3 1 2 255 10 20 30 40 50 60")
+        let grid = terminal.new_grid(128, 128)
+        grid.width_method = .UnicodeWide
+        terminal.push_clip(mut grid, terminal.rect(0, 127, 128, 1))
+        assert paint_kitty(mut grid, art, 1, 0, 0, 128, 128, .Default)
+        assert terminal.cell_text(grid, 127, 127) == "\u{10eeee}\u{82c}\u{82c}"
+        assert terminal.pool_len(grid.pool) == 128
+        for col in 0..128 {
+            assert terminal.cell_width(grid, col, 127) == 1
+            assert terminal.cell(grid, col, 126) == terminal.blank_cell()
+        }
+        let wire = kitty_upload(art, 1, 512, 512)
+        let data = std.enc.base64_str(jacket_png(art), .Standard)
+        assert wire == "\x1b_Ga=t,f=100,t=d,i=1,q=2,m=0;$data\x1b\\\x1b_Ga=p,U=1,i=1,p=1,c=128,r=128,q=2;\x1b\\"
+        assert kitty_delete(1) == "\x1b_Ga=d,d=I,i=1,q=2;\x1b\\"
+    }
+}
+
+test "Kitty PNG chunks reassemble byte for byte, with one final packet before placement" {
+    provide { SystemFonts } {
+        // A textured image rather than a solid fill, so PNG needs several packets.
+        let size: u64 = 64 * 64 * 4
+        let pixels: Vec<u8> = Vec.with_capacity(size)
+        for i in 0..size {
+            pixels.push(((i * i * 17 / 101) & 255).to_u8())
+        }
+        let png = image.png_encode(image.Image { w: 64, h: 64, pixels: move pixels })?
+        let wire = kitty_upload(make_jacket(png), 0x123457, 70, 30)
+        assert wire.starts_with("\x1b_Ga=t,f=100,t=d,i=1193047,q=2,m=1;")
+        assert wire.ends_with("\x1b_Ga=p,U=1,i=1193047,p=1,c=60,r=30,q=2;\x1b\\")
+        let payload = ""
+        let done = false
+        for command in wire.split("\x1b\\") {
+            if command.starts_with("\x1b_Ga=p,") { break }
+            assert !done
+            let start = command.find(";")? + 1
+            let chunk = command[start..command.len()]
+            done = command.starts_with("\x1b_Gm=0;")
+            if done { assert chunk.len() > 0 && chunk.len() <= 4096 }
+            else { assert chunk.len() == 4096 }
+            payload.push(chunk)
+        }
+        assert done
+        assert std.enc.base64_decode_vec(payload, .Standard)? == png
+    }
+}
+
+test "Kitty refuses invalid IDs, missing images, zero-sized and fully clipped placements" {
+    provide { SystemFonts } {
+        let art = make_jacket(b"P3 1 1 255 1 2 3")
+        let grid = terminal.new_grid(1, 1)
+        assert !paint_kitty(mut grid, art, 1, 0, 0, std.u64.MAX, std.u64.MAX, .Default)
+        assert !paint_kitty(mut grid, art, 0, 0, 0, 1, 1, .Default)
+        assert kitty_upload(art, 0x1000000, 1, 1).is_empty()
+        assert kitty_upload(art, 1, 0, 2).is_empty()
+        assert kitty_upload(Jacket {}, 1, 1, 2).is_empty()
+        assert kitty_delete(0).is_empty()
+        assert !terminal.has_damage(grid)
+    }
+}

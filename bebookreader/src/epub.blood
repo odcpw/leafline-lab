@@ -1,0 +1,144 @@
+namespace reader
+
+priv const BOOK_FIGURE_LIMIT: u64 = 8192
+
+priv fn epub_options() -> zip.Options {
+    zip.Options { max_archive_bytes: 134_217_728, max_inflate_bytes: BOOK_ENTRY_LIMIT }
+}
+
+/// Decode a DRM-free EPUB or UTF-8 text file. No resource is loaded from
+/// outside the supplied bytes, even when an EPUB contains absolute links.
+pub fn decode_book(path: str, data: [u8]) -> Result<Book, str> {
+    let ext = std.path.extension(path) ?? ""
+    if ext.eq_ignore_ascii_case("txt") {
+        let book = text_book(path, data)?
+        if book.toc.is_empty() && !book.chapters.is_empty() {
+            book.toc.push(Destination { title: book.chapters[0].title.clone(), at: Spot {} })
+        }
+        return .Ok(book)
+    }
+    if !ext.eq_ignore_ascii_case("epub") { return .Err("Choose a DRM-free EPUB or a UTF-8 .txt file") }
+    let opts = epub_options()
+    let .Ok(archive) = try zip.Archive.from_bytes_with(data, opts) else {
+        return .Err("Invalid, encrypted or oversized EPUB archive")
+    }
+    let .Ok(container) = try archive.bytes("META-INF/container.xml", opts) else {
+        return .Err("Missing or unreadable EPUB container")
+    }
+    let root = epub_root(container) ?? ""
+    if root.is_empty() { return .Err("EPUB container has no package") }
+    let .Ok(opf) = try archive.bytes(root, opts) else { return .Err("Cannot read EPUB package") }
+    let .Ok(pkg) = try epub_package(root, opf) else { return .Err("Invalid EPUB package XML") }
+    if pkg.spine.is_empty() { return .Err("EPUB has no reading order") }
+    let nav = epub_navigation(archive, opts, pkg)
+    let book = Book { title: pkg.title.clone(), author: pkg.author.clone(), description: pkg.description.clone(), chapters: [] }
+    epub_chapters(mut book, archive, opts, pkg, nav)?
+    book.toc.sort_by { a, b => epub_order(a.at, b.at) }
+    book.image_digest = epub_image_digest(archive, book.chapters)
+    book.cover = epub_cover(archive, opts, pkg.cover)
+    resolve_metadata(path, mut book)
+    .Ok(book)
+}
+
+priv fn epub_navigation(archive: zip.Archive, opts: zip.Options, pkg: EpubPackage) -> EpubNav {
+    if !pkg.nav.is_empty() {
+        if (try archive.bytes(pkg.nav, opts)) is .Ok(data) {
+            if (try epub_nav(pkg.nav, data)) is .Ok(nav) { return nav }
+        }
+    }
+    if !pkg.ncx.is_empty() {
+        if (try archive.bytes(pkg.ncx, opts)) is .Ok(data) {
+            return epub_nav(pkg.ncx, data) ?? EpubNav {}
+        }
+    }
+    EpubNav {}
+}
+
+priv fn epub_title(page: EpubPage, nav: EpubNav, key: str, number: u64) -> str {
+    if nav.labels.get_view(key) is .Some(labels) && !labels.is_empty() { return labels[0].title.clone() }
+    if !page.doc_title.is_empty() { return page.doc_title.clone() }
+    if !page.heading.is_empty() { return page.heading.clone() }
+    "Section $number"
+}
+
+// Prefer an explicit start landmark or guide. Without one, use structural
+// semantics, then common chapter names, then the first ordinary spine item.
+priv fn epub_start_rank(pkg: EpubPackage, nav: EpubNav, path: str, title: str, page: EpubPage) -> u64 {
+    if path == nav.start { return 5 }
+    if path == pkg.start { return 4 }
+    if page.body { return 3 }
+    if page.front { return 0 }
+    let name = (std.path.file_name(path) ?? "").ascii_lower_str()
+    let lower = title.ascii_lower_str()
+    if name.starts_with("chapter") || lower.starts_with("chapter ") || lower == "prologue" { return 2 }
+    for prefix in ["cover", "titlepage", "title page", "copyright", "imprint", "toc", "contents", "table of contents", "dedication"] {
+        if name.starts_with(prefix) || lower.starts_with(prefix) { return 0 }
+    }
+    1
+}
+
+priv fn epub_chapters(mut book: Book, archive: zip.Archive, opts: zip.Options, pkg: EpubPackage, nav: EpubNav) -> Result<(), str> {
+    let seen: Set<str> = []
+    let total: u64 = 0
+    let count: u64 = 0
+    let pictures: u64 = 0
+    let styles: u64 = 0
+    let linked_bytes: u64 = 67_108_864
+    let best: u64 = 0
+    let cover = pkg.cover.clone()
+    if epub_html(cover) {
+        if (try archive.bytes(cover, opts)) is .Ok(raw) {
+            let key = epub_href(cover, epub_image_source(raw) ?? "")
+            if !key.is_empty() { cover = key }
+        }
+    }
+    for entry in pkg.spine {
+        let .Some(item) = pkg.items.get_view(entry.id) else { return .Err("Unknown EPUB spine item") }
+        // A malicious spine can refer to a single DEFLATE stream thousands
+        // of times. Charge and inflate each document only once.
+        if !seen.insert(item.path.clone()) { continue }
+        let page = if item.html {
+            let .Ok(raw) = try archive.bytes(item.path, opts) else { return .Err("Missing, damaged or oversized EPUB chapter") }
+            total += raw.len()
+            if total > 67_108_864 { return .Err("EPUB text exceeds 64 MiB") }
+            let .Ok(parsed) = try epub_page(raw, item.path, cover) else { return .Err("Malformed or non-UTF-8 EPUB chapter") }
+            parsed
+        } else if item.image && item.path != cover && archive.find(item.path).is_some() {
+            EpubPage { blocks: ["[Illustration]"], figures: [Figure { block: 0, path: item.path.clone() }] }
+        } else { continue }
+        if page.blocks.is_empty() { continue }
+        let title = epub_title(page, nav, item.path, book.chapters.len() + 1)
+        epub_strip_title(mut page, title)
+        epub_destinations(mut book, nav, item.path, page, title)
+        let rank = epub_start_rank(pkg, nav, item.path, title, page)
+        if (entry.linear || rank >= 4) && rank > best {
+            best = rank
+            let index = book.chapters.len()
+            let at = if rank == 5 { epub_location(page, index, nav.start_fragment) }
+                else if rank == 4 { epub_location(page, index, pkg.start_fragment) }
+                else { Spot { chapter: index } }
+            book.start = at.chapter
+            book.start_block = at.block
+            book.start_offset = at.offset
+        }
+        for fig in mut page.figures {
+            if fig.embedded.is_empty() { continue }
+            let end = std.num.min<u64>(4096, fig.embedded.len())
+            if std.text.from_utf8_lossy(fig.embedded.view_of()[0..end]).contains("<svg") {
+                let source = std.mem.take(mut fig.embedded)
+                fig.embedded = epub_link_images(archive, opts, item.path, move source, mut linked_bytes)
+            }
+        }
+        let chapter = Chapter { title, blocks: std.mem.take(mut page.blocks), figures: std.mem.take(mut page.figures),
+            headings: std.mem.take(mut page.headings), emphasis: std.mem.take(mut page.emphasis) }
+        styles += chapter.emphasis.len()
+        if styles > 500_000 { return .Err("Too many EPUB style changes") }
+        count += chapter.blocks.len()
+        if count > BOOK_BLOCK_LIMIT { return .Err("Too many EPUB paragraphs") }
+        pictures += chapter.figures.len()
+        if pictures > BOOK_FIGURE_LIMIT { return .Err("Too many EPUB illustrations") }
+        book.chapters.push(move chapter)
+    }
+    if book.chapters.is_empty() { return .Err("This EPUB has no readable pages") }
+    .Ok(())
+}

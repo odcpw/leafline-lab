@@ -1,0 +1,39 @@
+namespace reader
+
+pub struct Chapter {
+    title: str,
+    blocks: Vec<str>,
+    figures: Vec<Figure> = [],
+    emphasis: Vec<Emphasis> = [],
+    headings: Vec<u64> = [],
+}
+
+pub struct Book {
+    title: str,
+    author: str,
+    description: str = "",
+    chapters: Vec<Chapter>,
+    start: u64 = 0,
+    start_block: u64 = 0,
+    start_offset: u64 = 0,
+    toc: Vec<Destination> = [],
+    image_digest: str = "",
+    cover: Vec<u8> = [],
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Spot {
+    chapter: u64 = 0,
+    block: u64 = 0,
+    offset: u64 = 0,
+}
+
+pub struct Figure {
+    embedded: Vec<u8> = [],
+    block: u64,
+    path: str,
+}
+
+pub struct Destination { title: str, at: Spot }
+@derive(Copy, Eq)
+pub struct Emphasis { block: u64, start: u64, end: u64, bold: bool }

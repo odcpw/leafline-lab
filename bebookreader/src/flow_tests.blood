@@ -1,0 +1,201 @@
+namespace reader
+
+priv fn typeset_chapter(ch: Chapter, width: u64, typeface: Typeset) -> Vec<Line> {
+    layout_chapter(ch, width, 1, typeface, false, [])
+}
+
+priv fn wrap_chapter(ch: Chapter, width: u64) -> Vec<Line> { typeset_chapter(ch, width, Typeset {}) }
+
+test "flow breaks at spaces, retaining original byte offsets and exactly one paragraph gap" {
+    let ch = Chapter { title: "Not a row", blocks: ["  one  two three  ", "", "  ", "  end", ""] }
+    let rows = wrap_chapter(ch, 8)
+    assert rows.len() == 4
+    assert rows[0].text == "one  two" && rows[0].offset == 2
+    assert rows[1].text == "three" && rows[1].offset == 11
+    assert rows[2].text == ""
+    assert rows[3].text == "end" && rows[3].block == 3 && rows[3].offset == 2
+    assert locate_line(rows, Spot {}) == 0
+    assert locate_line(rows, Spot { offset: 10 }) == 0
+    assert locate_line(rows, Spot { offset: 11 }) == 1
+    assert locate_line(rows, Spot { block: 3 }) == 3
+    assert locate_line(rows, Spot { block: 3, offset: 2 }) == 3
+    assert locate_line(rows, Spot { block: 999 }) == 3
+    let compact = typeset_chapter(ch, 8, Typeset { gap: 0 })
+    assert locate_line(compact, Spot { block: 3 }) == 2
+}
+
+test "flow rewraps long words, CJK, accents and emoji without losing an anchor" {
+    let s = "A longwordwithnospaces 世界世界 👩‍🚀 cafe\u{301} abc"
+    let at = Spot { offset: s.find("👩") ?? 0 }
+    let ch = Chapter { title: "", blocks: [s.clone()] }
+    let widths: Vec<u64> = [2, 4, 6, 10, 21]
+    for width in widths {
+        let rows = wrap_chapter(ch, width)
+        assert rows[locate_line(rows, at)].text.contains("👩‍🚀")
+        let joined: str = ""
+        for i in 0..rows.len() {
+            assert !rows[i].text.is_empty() && cells(rows[i].text) <= width
+            assert locate_line(rows, Spot { offset: rows[i].offset }) == i
+            joined.push(rows[i].text)
+        }
+        assert joined.replace(" ", "") == s.replace(" ", "")
+    }
+}
+
+test "flow handles empty and narrow chapters without stalling or splitting graphemes" {
+    let empty = wrap_chapter(Chapter { title: "Empty", blocks: [] }, 0)
+    assert empty.len() == 1 && empty[0].text.is_empty()
+    assert locate_line(empty, Spot {}) == 0
+    assert locate_line([], Spot {}) == 0
+    let narrow = wrap_chapter(Chapter { title: "", blocks: ["界a\u{301}b"] }, 0)
+    assert narrow.len() == 3 && narrow[0].text == "界"
+    assert narrow[1].offset == 3 && narrow[1].text == "a\u{301}"
+    assert narrow[2].offset == 6
+    let mark = wrap_chapter(Chapter { title: "", blocks: ["  \u{301}x"] }, 1)
+    assert mark[0].text == " \u{301}" && mark[0].offset == 1
+}
+
+test "flow clipping measures terminal cells and never emits terminal controls" {
+    assert cells("👩‍🚀界e\u{301}") == 5
+    assert clip("👩‍🚀界e\u{301}", 5) == "👩‍🚀界e\u{301}"
+    assert clip("👩‍🚀界e\u{301}", 4) == "👩‍🚀…"
+    assert clip("e\u{301}xy", 2) == "e\u{301}…"
+    assert clip("界", 1) == "…" && clip("x", 0).is_empty()
+    let raw = "A\u{1b}[2J\tB\nC\u{7f}\u{9b}©"
+    let clean = "A [2J B C \u{a0}©"
+    assert clip(raw, 40) == clean && cells(raw) == cells(clean)
+    let rows = wrap_chapter(Chapter { title: "", blocks: [raw] }, 5)
+    assert rows[0].text == "A [2J"
+    assert rows[1].offset == 6 && rows[1].text == "B C"
+    assert rows[2].offset == 10 && rows[2].text == "\u{a0}©"
+}
+
+test "flow search returns literal nonoverlapping hits in reading order, stopping at limit" {
+    let book = Book { title: "", author: "", chapters: [
+        Chapter { title: "", blocks: ["aaaaa", "A.A", "aAa"] },
+        Chapter { title: "", blocks: ["aa aa"] },
+    ] }
+    assert search_book(book, "  ", 10).is_empty()
+    assert search_book(book, "a", 0).is_empty()
+    assert search_book(book, "a.a", 10).len() == 1
+    let hits = search_book(book, " AA ", 4)
+    assert hits.len() == 4
+    assert hits[0].at == Spot {}
+    assert hits[1].at == Spot { offset: 2 } && hits[1].end == 4
+    assert hits[2].at == Spot { block: 2 }
+    assert hits[3].at == Spot { chapter: 1 }
+}
+
+test "flow search uses original UTF-8 coordinates even when Unicode folding changes byte lengths" {
+    let book = Book { title: "", author: "", chapters: [
+        Chapter { title: "", blocks: ["界KkKK", "θεός ΘΕΌΣ", "aaaaabé", "xx\u{1b}Hello"] },
+    ] }
+    let hits = search_book(book, "kk", 10)
+    assert hits.len() == 2
+    assert hits[0].at.offset == 3 && hits[0].end == 7
+    assert hits[1].at.offset == 7 && hits[1].end == 11
+    assert hits[0].preview == "界KkKK"
+    let greek = search_book(book, "ΘΕΌΣ", 10)
+    assert greek.len() == 2 && greek[1].at.offset == 9 && greek[1].end == 17
+    assert search_book(book, "aaabÉ", 1)[0].at.offset == 2
+    assert search_book(book, "he", 1)[0].preview == "xx Hello"
+}
+
+test "flow previews bound context around a match in a long paragraph" {
+    let side: str = ""
+    for _ in 0..150 { side.push("🍁") }
+    let ch = Chapter { title: "", blocks: ["${side}Needle${side}"] }
+    let book = Book { title: "", author: "", chapters: [ch] }
+    let hits = search_book(book, "needle", 1)
+    assert hits.len() == 1 && hits[0].at.offset == 600
+    assert hits[0].preview.contains("Needle") && cells(hits[0].preview) <= 112
+    assert hits[0].preview.starts_with("…") && hits[0].preview.ends_with("…")
+    let before = hits[0].preview.find("Needle") ?? 0
+    assert cells(hits[0].preview[0..before]) == 19
+}
+
+test "flow previews do not split an emoji at their byte budget or trap on massive combining sequences" {
+    let spacesuit: str = "GO"
+    let marks: str = "x"
+    for _ in 0..60 { spacesuit.push("👩‍🚀") }
+    for _ in 0..700 { marks.push("\u{301}") }
+    let ch = Chapter { title: "", blocks: [spacesuit, marks] }
+    let book = Book { title: "", author: "", chapters: [ch] }
+    assert search_book(book, "go", 1)[0].preview.ends_with("👩‍🚀…")
+    let hits = search_book(book, "\u{301}", 100)
+    assert hits.len() == 100 && hits[99].at.offset == 199
+    assert hits[99].preview.len() < 650
+}
+
+test "flow uses physical leading within paragraphs, not across headings or paragraph gaps" {
+    let ch = Chapter {
+        title: "Chapter", blocks: ["Heading", "one two three", "", "\u{3000}café"],
+        headings: [0], emphasis: [Emphasis { block: 1, start: 1, end: 12, bold: true }],
+    }
+    let rows = typeset_chapter(ch, 8, Typeset { indent: 3, gap: 3, leading: 2 })
+    assert rows.len() == 13 && rows[0].text == "Heading" && rows[0].indent == 0
+    for i in 1..4 { assert rows[i].gap() && rows[i + 8].gap() }
+    assert rows[4].text == "one" && rows[4].indent == 3
+    assert rows[5].gap() && rows[5].offset == 4
+    assert rows[6].text == "two" && rows[6].indent == 0
+    assert rows[7].gap() && rows[7].offset == 8
+    assert rows[8].text == "three" && rows[8].indent == 0
+    assert locate_line(rows, Spot { block: 1, offset: 3 }) == 4
+    assert locate_line(rows, Spot { block: 1, offset: 4 }) == 6
+    assert locate_line(rows, Spot { block: 1, offset: 10 }) == 8
+    assert locate_line(rows, Spot { block: 3 }) == 12
+    assert rows[12].text == "café" && rows[12].offset == 3 && rows[12].indent == 0
+    // Even a style spanning several wrapped lines must not alter the source offsets.
+    for line in rows {
+        if line.gap() { continue }
+        let src: view str = ch.blocks[line.block]
+        assert src[line.offset..line.offset + line.text.len()] == line.text
+    }
+}
+
+test "flow reserves two cells for a wide first glyph and bounds malformed spacing" {
+    let ch = Chapter { title: "", blocks: ["界abc", "xyz"] }
+    let settings = Typeset { indent: std.u64.MAX, gap: std.u64.MAX, leading: 2 }
+    let wide = typeset_chapter(ch, 20, settings)
+    assert wide.len() == 5 && wide[0].indent == 8 && wide[4].indent == 8
+    let narrow = typeset_chapter(ch, 4, settings)
+    assert narrow[0].indent == 2 && narrow[0].text == "界"
+    assert narrow[1].gap() && narrow[2].text == "abc" && narrow[2].indent == 0
+    let tiny = typeset_chapter(ch, 1, settings)
+    assert tiny[0].indent == 0 && tiny[0].text == "界"
+}
+
+test "flow measures figure indices not block numbers and keeps missing images as one caption" {
+    let ch = Chapter {
+        title: "Plates", blocks: ["A", "A long\tcaption with words that span many lines.", "B", ""],
+        figures: [Figure { block: 3, path: "b" }, Figure { block: 1, path: "a" }],
+    }
+    let settings = Typeset { indent: 2, leading: 2 }
+    let dims: Vec<(u64, u64)> = [(10, 40), (800, 1200)]
+    let rows = layout_chapter(ch, 40, 12, settings, true, dims)
+    assert rows.len() == 7 && rows[2].figure == .Some(1) && rows[6].figure == .Some(0)
+    assert rows[2].height == 8 && rows[2].indent == 0 && rows[6].height == 2
+    assert rows[2].text.starts_with("A long caption") && !rows[6].text.is_empty()
+    assert locate_line(rows, Spot { block: 1, offset: 20 }) == 2
+    assert locate_line(rows, Spot { block: 3 }) == 6
+    let fallback = layout_chapter(ch, 10, 12, settings, false, dims)
+    assert fallback.len() == 7 && fallback[2].height == 1 && fallback[6].height == 1
+    assert fallback[2].figure == .Some(1) && fallback[2].text == rows[2].text
+    let missing = layout_chapter(ch, 40, 12, settings, true, [(0, 200)])
+    assert missing[2].height == 1 && missing[6].height == 1
+}
+
+test "flow uses full height for picture-only chapters without enlarging small ornaments" {
+    let ch = Chapter {
+        title: "", blocks: ["Full page", ""],
+        figures: [Figure { block: 0, path: "plate" }, Figure { block: 1, path: "ornament" }],
+    }
+    let dims: Vec<(u64, u64)> = [(5000, 5000), (33, 41)]
+    let rows = layout_chapter(ch, 72, 21, Typeset {}, true, dims)
+    assert rows.len() == 3 && rows[0].height == 21 && rows[2].height == 3
+    assert visible_end(rows, 0, 21) == 1 && next_page(rows, 0, 21) == 2
+    let narrow = layout_chapter(ch, 5, 21, Typeset {}, true, dims)
+    assert narrow[0].height == 3 && narrow[2].height == 3
+    let odd = layout_chapter(ch, 0, 0, Typeset {}, true, [(1, std.u64.MAX), (std.u64.MAX, 0)])
+    assert odd[0].height == 1 && odd[2].height == 1
+}

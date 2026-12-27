@@ -1,0 +1,48 @@
+namespace reader
+
+/// Exclusive end of the logical rows that fit in `height` terminal cells.
+/// Stop before a plate that would cross the bottom edge, even by one row.
+pub fn visible_end(lines: Vec<Line>, start: u64, height: u64) -> u64 {
+    let end = std.num.min(start, lines.len())
+    let remaining = std.num.max<u64>(1, height)
+    while end < lines.len() {
+        let rows = std.num.max<u64>(1, lines[end].height)
+        if rows > remaining { break }
+        remaining -= rows
+        end += 1
+    }
+    end
+}
+
+/// Supports a turn from any anchor, including a mid-page search result.
+pub fn next_page(lines: Vec<Line>, start: u64, height: u64) -> u64 {
+    let next = visible_end(lines, start, height)
+    // A stale layout (old image taller than a newly resized viewport) must
+    // not stall page construction. Fresh layout always fits its first item.
+    if next == start && next < lines.len() { next += 1 }
+    while next < lines.len() && lines[next].gap() { next += 1 }
+    next
+}
+
+/// Only the empty-chapter sentinel can begin a page on a blank row.
+pub fn page_starts(lines: Vec<Line>, height: u64) -> Vec<u64> {
+    let pages: Vec<u64> = []
+    let start: u64 = 0
+    while start < lines.len() {
+        pages.push(start)
+        start = next_page(lines, start, height)
+    }
+    pages
+}
+
+/// Zero-based page containing `row`. To go back from the middle of a page,
+/// use its own start; from a page boundary, use the previous start instead.
+pub fn page_index(pages: Vec<u64>, row: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = pages.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if pages[mid] <= row { lo = mid + 1 } else { hi = mid }
+    }
+    lo.saturating_sub(1)
+}

@@ -1,0 +1,186 @@
+namespace reader
+
+// Only native *text* services. No XML parser, URLs, font files, markup or
+// general-purpose font description parser. All handles remain local to draw.
+pub extern service SystemFonts {
+    priv fn surface(@ptr mut data: [u8], format: i32, w: i32, h: i32, stride: i32) -> Option<std.ffi.MutPtr<u8>> = "cairo_image_surface_create_for_data"
+    priv fn surface_status(s: std.ffi.MutPtr<u8>) -> i32 = "cairo_surface_status"
+    priv fn flush(s: std.ffi.MutPtr<u8>) = "cairo_surface_flush"
+    priv fn release(s: std.ffi.MutPtr<u8>) = "cairo_surface_destroy"
+    priv fn create(s: std.ffi.MutPtr<u8>) -> Option<std.ffi.MutPtr<u8>> = "cairo_create"
+    priv fn status(cr: std.ffi.MutPtr<u8>) -> i32 = "cairo_status"
+    priv fn destroy(cr: std.ffi.MutPtr<u8>) = "cairo_destroy"
+    priv fn matrix(cr: std.ffi.MutPtr<u8>, @ptr values: [f64]) = "cairo_set_matrix"
+    priv fn rgba(cr: std.ffi.MutPtr<u8>, r: f64, g: f64, b: f64, a: f64) = "cairo_set_source_rgba"
+    priv fn position(cr: std.ffi.MutPtr<u8>, x: f64, y: f64) = "cairo_move_to"
+    priv fn fill(cr: std.ffi.MutPtr<u8>) = "cairo_fill"
+    priv fn layout(cr: std.ffi.MutPtr<u8>) -> Option<std.ffi.MutPtr<u8>> = "pango_cairo_create_layout"
+    priv fn unref(layout: std.ffi.MutPtr<u8>) = "g_object_unref"
+    priv fn description() -> Option<std.ffi.MutPtr<u8>> = "pango_font_description_new"
+    priv fn free(desc: std.ffi.MutPtr<u8>) = "pango_font_description_free"
+    priv fn family(desc: std.ffi.MutPtr<u8>, name: std.ffi.CStr) = "pango_font_description_set_family"
+    priv fn size(desc: std.ffi.MutPtr<u8>, size: f64) = "pango_font_description_set_absolute_size"
+    priv fn weight(desc: std.ffi.MutPtr<u8>, weight: i32) = "pango_font_description_set_weight"
+    priv fn style(desc: std.ffi.MutPtr<u8>, style: i32) = "pango_font_description_set_style"
+    priv fn font(layout: std.ffi.MutPtr<u8>, desc: std.ffi.MutPtr<u8>) = "pango_layout_set_font_description"
+    priv fn text(layout: std.ffi.MutPtr<u8>, text: std.ffi.CStr, len: i32) = "pango_layout_set_text"
+    priv fn measure(layout: std.ffi.MutPtr<u8>, mut w: i32, mut h: i32) = "pango_layout_get_size"
+    priv fn baseline(layout: std.ffi.MutPtr<u8>) -> i32 = "pango_layout_get_baseline"
+    priv fn outline(cr: std.ffi.MutPtr<u8>, layout: std.ffi.MutPtr<u8>) = "pango_cairo_layout_path"
+}
+
+priv struct FontRun {
+    family: str = "serif",
+    size: f64 = 16.0,
+    weight: i32 = 400,
+    style: i32 = 0,
+    color: svg.Rgba8,
+    opacity: f64 = 1.0,
+    anchor: f64 = 0.0,
+    // Origin is the baseline point in device pixels.
+    tf: svg.Transform,
+}
+
+// Cairo ARGB32 is premultiplied BGRA on little-endian Linux. Painting only
+// monochrome glyph *outlines* with B/R swapped gives exactly RGBA source-over
+// on pkg/svg's canvas, without a scratch surface or pixel conversion pass.
+// This function owns an exclusive borrow of the whole canvas until all defers
+// have run. No Blood code touches or resizes pixels during the surface lifetime.
+priv fn draw_font_run(mut canvas: svg.Canvas, run: FontRun, line: str) -> Option<f64> needs { SystemFonts } {
+    let w = canvas.width
+    let h = canvas.height
+    if w == 0 || h == 0 || w > 2400 || h > 2400 || canvas.pixels.len() != w * h * 4 { return .None }
+    if line.is_empty() || line.len() > 2048 || run.family.is_empty() || run.family.len() > 128 { return .None }
+    let count: u64 = 0
+    for c in line.chars() {
+        count += 1
+        if count > 512 || c < 32 { return .None }
+    }
+    for c in run.family.chars() {
+        if c < 32 || c == '/' || c == '\\' || c == ':' || c == '(' || c == ')' { return .None }
+    }
+    let t = run.tf
+    let .Some(inverse) = t.invert() else { return .None }
+    if std.f64.abs(t.e) > 65536.0 || std.f64.abs(t.f) > 65536.0 { return .None }
+    let scale = t.max_scale()
+    // Reject nearly singular shears before Pango maps metrics to user units.
+    if scale * inverse.max_scale() > 64.0 { return .None }
+    if !(run.size >= 0.25 && run.size <= 512.0 && scale * run.size <= 512.0 && scale * run.size >= 0.25) { return .None }
+    if !(run.opacity > 0.0 && run.opacity <= 1.0 && run.anchor >= 0.0 && run.anchor <= 1.0) { return .None }
+    if run.weight < 1 || run.weight > 1000 || run.style < 0 || run.style > 2 { return .None }
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(run.family) ?? return .None
+        let plain = std.ffi.CStr.from_str(line) ?? return .None
+        let matrix: [f64; 6] = [t.a, t.b, t.c, t.d, t.e, t.f]
+        let .Some(s) = SystemFonts.surface(mut canvas.pixels, 0, w.to_i32(), h.to_i32(), (4 * w).to_i32()) else { return .None }
+        defer SystemFonts.release(s)
+        if SystemFonts.surface_status(s) != 0 { return .None }
+        let .Some(cr) = SystemFonts.create(s) else { return .None }
+        defer SystemFonts.destroy(cr)
+        SystemFonts.matrix(cr, matrix)
+        if SystemFonts.status(cr) != 0 { return .None }
+        let .Some(layout) = SystemFonts.layout(cr) else { return .None }
+        defer SystemFonts.unref(layout)
+        let .Some(desc) = SystemFonts.description() else { return .None }
+        defer SystemFonts.free(desc)
+        SystemFonts.family(desc, name)
+        SystemFonts.size(desc, run.size * 1024.0)
+        SystemFonts.weight(desc, run.weight)
+        SystemFonts.style(desc, run.style)
+        SystemFonts.font(layout, desc)
+        SystemFonts.text(layout, plain, line.len().to_i32())
+        let width: i32 = 0
+        let height: i32 = 0
+        SystemFonts.measure(layout, mut width, mut height)
+        if width < 0 || height < 0 { return .None }
+        let y = SystemFonts.baseline(layout).to_f64() / 1024.0
+        SystemFonts.position(cr, -run.anchor * width.to_f64() / 1024.0, -y)
+        let c = run.color
+        SystemFonts.rgba(cr, c.b.to_f64() / 255.0, c.g.to_f64() / 255.0, c.r.to_f64() / 255.0, run.opacity * c.a.to_f64() / 255.0)
+        SystemFonts.outline(cr, layout)
+        SystemFonts.fill(cr)
+        SystemFonts.flush(s)
+        if SystemFonts.status(cr) != 0 || SystemFonts.surface_status(s) != 0 { return .None }
+        .Some(width.to_f64() / 1024.0)
+    }
+}
+
+@derive(Copy)
+priv struct FontPen {
+    x: f64 = 0.0,
+    y: f64 = 0.0,
+    seen: u64 = 0,
+    runs: u64 = 0,
+    replay: u64 = 0,
+}
+
+priv fn font_property(tag: VectorTag, src: [u8], key: str) -> str {
+    let result = ""
+    for prop in tag.style.split(";") {
+        let pair = prop.split_once(":") ?? continue
+        if pair.before.trim() == key { result = pair.after.trim() }
+    }
+    if result.is_empty() { vector_attr(tag.token, src, key) } else { result }
+}
+
+priv fn font_attr(stack: Vec<VectorTag>, src: [u8], key: str) -> str {
+    let i = stack.len()
+    while i > 0 {
+        i -= 1
+        let value = font_property(stack[i], src, key)
+        if !value.is_empty() && value != "inherit" { return value }
+    }
+    ""
+}
+
+priv fn font_letters(mut doc: str, stack: Vec<VectorTag>, src: [u8], text: str,
+    vp: svg.Viewport, mut canvas: svg.Canvas, mut letters: u64, mut pen: FontPen) needs { SystemFonts } {
+    if letters == 0 || pen.runs >= 64 || pen.replay > ART_BYTES { return }
+    let line = text.trim().replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    if line.is_empty() || line.len() > 2048 { return }
+    pen.runs += 1
+    for _c in line.chars() {
+        if letters == 0 { return }
+        letters -= 1
+    }
+    let tf = vp.root_tf
+    let opacity = 1.0
+    for tag in stack {
+        let t = tag.token
+        if t.named(src, "defs") || t.named(src, "clipPath") || t.named(src, "mask") || t.named(src, "symbol") { return }
+        if font_property(tag, src, "display") == "none" { return }
+        pen.replay += tag.start.len()
+        if pen.replay > ART_BYTES { return }
+        tf = svg.tf_mul(tf, vector_transform(t, src))
+        opacity *= std.num.clamp(vector_number(font_property(tag, src, "opacity"), 1.0, 1.0), 0.0, 1.0)
+        if t.end > pen.seen && (t.named(src, "text") || t.named(src, "tspan")) {
+            pen.seen = t.end
+            if t.named(src, "text") {
+                pen.x = 0.0
+                pen.y = 0.0
+            }
+            pen.x = vector_number(vector_attr(t, src, "x"), vp.ref_w, pen.x) + vector_number(vector_attr(t, src, "dx"), vp.ref_w, 0.0)
+            pen.y = vector_number(vector_attr(t, src, "y"), vp.ref_h, pen.y) + vector_number(vector_attr(t, src, "dy"), vp.ref_h, 0.0)
+        }
+    }
+    let fill = font_attr(stack, src, "fill")
+    if fill == "none" || font_attr(stack, src, "visibility") == "hidden" { return }
+    if fill == "currentColor" { fill = font_attr(stack, src, "color") }
+    let color = svg.parse_color(fill, svg.Span { start: 0, end: fill.len() }) ?? svg.rgba_black()
+    opacity *= std.num.clamp(vector_number(font_attr(stack, src, "fill-opacity"), 1.0, 1.0), 0.0, 1.0)
+    if opacity <= 0.0 { return }
+    let size = vector_number(font_attr(stack, src, "font-size"), 16.0, 16.0)
+    let family = font_attr(stack, src, "font-family").replace("'", "").replace("\"", "")
+    if family.is_empty() || family.len() > 128 { family = "serif" }
+    let style: i32 = match font_attr(stack, src, "font-style") { "italic" => 2, "oblique" => 1, _ => 0 }
+    let weight: i32 = match font_attr(stack, src, "font-weight") {
+        "bold" | "bolder" => 700,
+        "lighter" => 300,
+        value => std.num.clamp(std.num.parse_u64(value) ?? 400, 1, 1000).to_i32(),
+    }
+    let anchor: f64 = match font_attr(stack, src, "text-anchor") { "middle" => 0.5, "end" => 1.0, _ => 0.0 }
+    tf = svg.tf_mul(tf, svg.tf_translate(pen.x, pen.y))
+    let run = FontRun { family, size, style, weight, color, opacity, anchor, tf }
+    vector_flush(mut doc, stack, vp, mut canvas)
+    if draw_font_run(mut canvas, run, line) is .Some(advance) { pen.x += advance }
+}

@@ -1,0 +1,400 @@
+namespace reader
+
+// All text, including filenames and metadata, takes the same safe cell-width path.
+priv fn write_at(mut g: terminal.Grid, x: u64, y: u64, w: u64, text: str, ink: terminal.Style) {
+    if w == 0 || x >= g.cols || y >= g.rows { return }
+    let room = std.num.min(w, g.cols - x)
+    let txt = clip(text, room)
+    let _ = terminal.put_str_clipped(mut g, x, y, room, txt, ink)
+}
+
+priv fn zone(mut zones: Vec<Zone>, x: u64, y: u64, w: u64, h: u64, tap: Tap) {
+    zones.push(Zone { x, y, w, h, tap })
+}
+
+priv fn stripe(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, style: terminal.Style) {
+    terminal.clear_rect(mut g, terminal.rect(x, y, w, h), style)
+}
+
+priv fn shortcut(mut g: terminal.Grid, mut zones: Vec<Zone>, p: Paper, x: u64, y: u64, name: str, key: u32) {
+    let w = cells(name)
+    if x + w > g.cols { return }
+    write_at(mut g, x, y, w, name, p.label())
+    zone(mut zones, x, y, w, 1, .Shortcut(key))
+}
+
+priv fn list_first(count: u64, current: u64, available: u64) -> u64 {
+    if count <= available || current <= available / 2 { return 0 }
+    std.num.min(current - available / 2, count - available)
+}
+
+priv fn rail(mut g: terminal.Grid, mut images: Images, mut zones: Vec<Zone>, d: Desk, page: Paper) needs { SystemFonts } {
+    let p = page.as_panel()
+    let w = d.layout.rail
+    let top = d.layout.top
+    let rows = d.layout.rows
+    stripe(mut g, 0, top, w, rows - top - 1, p.text())
+    terminal.vline(mut g, w - 1, top, rows - top - 1, .Single, p.divider())
+    let has_art = d.art.width > 0
+    let cover_h: u64 = if has_art && d.native { if rows >= 26 { 8 } else { 5 } } else { 3 }
+    let cover_w = std.num.max<u64>(6, cover_h * 4 / 3)
+    let start: u64 = 2
+    if has_art && show_art(mut g, mut images, d.art, SIDE_ID, d.generation, 2, top + 1, cover_w, cover_h, p) {
+        zone(mut zones, 2, top + 1, cover_w, cover_h, .Shortcut('v'))
+        start += cover_w + 2
+    }
+    let tw = w - start - 2
+    let y = top + 1
+    for title in [true, false] {
+        let text: view str = if title { d.book.title } else { d.book.author }
+        let idx: u64 = 0
+        let limit = top + cover_h + if title { 0u64 } else { 1u64 }
+        while y < limit && idx < text.len() {
+            let row = ui.tokens.wrap_break(text, idx, text.len(), tw)
+            let end = if y + 1 == limit { text.len() } else { row.end }
+            write_at(mut g, start, y, tw, text[idx..end], if title { p.heading() } else { p.subtle() })
+            idx = row.next
+            y += 1
+        }
+    }
+    let contents_y = top + cover_h + 2
+    shortcut(mut g, mut zones, p, 2, contents_y, "CONTENTS", 'c')
+    let first = contents_y + 2
+    if has_art {
+        shortcut(mut g, mut zones, p, 3, first, "Cover  v", 'v')
+        first += 1
+    }
+    let count = d.book.toc.len()
+    let active = active_toc(d)
+    let available = rows.saturating_sub(first + 4)
+    let offset = list_first(count, active, available)
+    for i in 0..std.num.min(available, count - offset) {
+        let row = first + i
+        let index = i + offset
+        let current = active == index
+        let ink = if current { p.selected_row() } else { p.text() }
+        if current {
+            stripe(mut g, 1, row, w - 3, 1, ink)
+            write_at(mut g, 1, row, 1, "▌", ink)
+        }
+        let title: view str = d.book.toc[index].title
+        if roman_chapter(title) is .Some(pair) {
+            write_at(mut g, 3, row, 5, pair.before, if current { ink } else { p.subtle() })
+            write_at(mut g, 8, row, w - 10, pair.after, ink)
+        } else { write_at(mut g, 3, row, w - 5, title, ink) }
+        zone(mut zones, 1, row, w - 3, 1, .Section(index))
+    }
+    terminal.hline(mut g, 2, rows - 4, w - 5, .Single, p.divider())
+    shortcut(mut g, mut zones, p, 2, rows - 3, "m  Bookmarks", 'm')
+    let count_marks: u64 = 0
+    for mark in d.lib.books[0].marks { if is_bookmark(mark) { count_marks += 1 } }
+    let label = "$count_marks"
+    write_at(mut g, w - 3 - cells(label), rows - 3, cells(label), label, p.subtle())
+}
+
+priv fn strips(mut g: terminal.Grid, mut zones: Vec<Zone>, d: Desk, p: Paper) {
+    let l = d.layout
+    let c = l.cols
+    let x: u64 = if c < 45 { 1 } else { 3 }
+    stripe(mut g, 0, 0, c, l.top, p.text())
+    let y = l.top / 2
+    write_at(mut g, x, y, 12, "▥  LEAFLINE", p.heading())
+    if c >= 66 { shortcut(mut g, mut zones, p, 19, y, "l  Bookshelf", 'l') }
+    else if c >= 26 { shortcut(mut g, mut zones, p, 16, y, "l  Shelf", 'l') }
+    if c >= 72 { shortcut(mut g, mut zones, p, 34, y, "o  Open book", 'o') }
+    let label = if c >= 45 { "?  Keys" } else { "?" }
+    shortcut(mut g, mut zones, p, c - x - cells(label), y, label, '?')
+    let bottom = l.rows - 1
+    stripe(mut g, 0, bottom, c, 1, p.text())
+    let offset = x
+    let lower = c - x
+    let has_image = for i in d.row..visible_end(d.lines, d.row, l.height) {
+        if d.lines[i].figure.is_some() { break true }
+    } else { false }
+    if has_image { shortcut(mut g, mut zones, p, offset, bottom, "i  Image", 'i'); offset += 11 }
+    let actions: Vec<(str, u32)> = [("c  Contents", 'c'), ("/  Find", '/'), ("b  Mark", 'b'), ("m  Bookmarks", 'm'), ("f  Focus", 'f'), (",  Settings", ','), ("H  Notes", 'H')]
+    for (name, key) in actions {
+        let w = cells(name)
+        if offset + w > lower { continue }
+        shortcut(mut g, mut zones, p, offset, bottom, name, key)
+        offset += w + 3
+    }
+    if offset + 13 <= lower { shortcut(mut g, mut zones, p, lower - 13, bottom, "Space  Next →", ' ') }
+}
+
+priv fn roman_chapter(title: str) -> Option<std.text.Pair> {
+    let pair = title.split_once(": ") ?? return .None
+    if pair.before.is_empty() { return .None }
+    for c in pair.before.chars() { if !"IVXLCDM0123456789".contains(std.text.from_scalar(c)) { return .None } }
+    .Some(move pair)
+}
+
+priv fn chapter_heading(mut g: terminal.Grid, d: Desk, p: Paper) {
+    let l = d.layout
+    let title: view str = d.book.chapters[d.here.chapter].title
+    let top = l.top + if l.rows >= 21 { 1u64 } else { 0u64 }
+    let tag = "SECTION ${d.here.chapter + 1} / ${d.book.chapters.len()}"
+    let name: str = title.to_owned()
+    if roman_chapter(title) is .Some(pair) {
+        tag = "CHAPTER ${pair.before}"
+        name = pair.after.clone()
+    }
+    let w = cells(tag)
+    if l.rail == 0 && l.width >= w + 13 {
+        let label = clip(d.book.title, l.width - w - 3)
+        write_at(mut g, l.x + l.width - cells(label), top, l.width, label, p.subtle())
+    }
+    write_at(mut g, l.x, top, l.width, tag, p.label())
+    write_at(mut g, l.x, top + 1, l.width, name, p.heading())
+    if l.rows >= 21 { terminal.hline(mut g, l.x, top + 2, l.width, .Single, p.divider()) }
+}
+
+// Snap a literal search match to the whole surrounding graphemes for painting,
+// but keep its original byte range for navigation and persistence.
+priv fn tint(mut g: terminal.Grid, l: Layout, y: u64, line: Line, start: u64, end: u64, ink: terminal.Style) {
+    if end <= line.offset { return }
+    let from = std.num.max(start, line.offset) - line.offset
+    let to = std.num.min(line.text.len(), end - line.offset)
+    if from >= to || !line.text.is_char_boundary(from) || !line.text.is_char_boundary(to) { return }
+    let pos: u64 = 0
+    while pos < to {
+        let next = line.text.next_grapheme(pos)
+        if pos < from && next > from { from = pos }
+        if next > to { to = next }
+        pos = next
+    }
+    let dx = line.indent + cells(line.text[0..from])
+    if dx < l.width { write_at(mut g, l.x + dx, y, l.width - dx, line.text[from..to], ink) }
+}
+
+priv fn prose(mut g: terminal.Grid, mut images: Images, mut zones: Vec<Zone>, d: Desk, p: Paper) needs { SystemFonts } {
+    let l = d.layout
+    let end = visible_end(d.lines, d.row, l.height)
+    let top = l.y
+    let chapter = d.here.chapter
+    for i in d.row..end {
+        let line: view Line = d.lines[i]
+        let y = top
+        top += line.height
+        if line.gap() { continue }
+        let x = l.x + line.indent
+        let b = line.block
+        if line.figure is .Some(index) {
+            let rendered = false
+            if d.native && d.pictures.get_view(index) is .Some(art) {
+                let token = "${d.generation}:$chapter:$index"
+                rendered = show_tile(mut g, mut images, art, 0x140000 + (i - d.row).to_u32(), token, l.x, y, l.width, line.height, p)
+            }
+            if !rendered {
+                let text = if d.native { "${line.text} · image unavailable" } else { "i  ${line.text}" }
+                write_at(mut g, x, y, l.width, text, terminal.style_full(p.soft, p.bg, terminal.ATTR_ITALIC))
+            }
+            zone(mut zones, l.x, y, l.width, line.height, .FigureAt(index))
+            continue
+        }
+        let heading = d.book.chapters[chapter].headings.contains(b)
+        write_at(mut g, x, y, l.width - line.indent, line.text, if heading { p.label() } else { p.text() })
+        zone(mut zones, x, y, l.width - line.indent, 1, .TextRow(i))
+        for style in d.book.chapters[chapter].emphasis {
+            if style.block != b { continue }
+            let ink = if style.bold { p.heading() } else { terminal.style_full(p.fg, p.bg, terminal.ATTR_ITALIC) }
+            tint(mut g, l, y, line, style.start, style.end, ink)
+        }
+        for mark in d.lib.books[0].marks {
+            if mark.at.chapter != d.here.chapter || mark.at.block != b { continue }
+            if mark.end != 0 {
+                tint(mut g, l, y, line, mark.at.offset, mark.end, p.selected_row())
+            } else if l.x > 0 && locate_line(d.lines, mark.at) == i {
+                write_at(mut g, l.x - 1, y, 1, if mark.note.is_empty() { "▌" } else { "✎" }, p.label())
+            }
+        }
+        let sel = d.selection
+        if sel.end > 0 && sel.at.block == b {
+            tint(mut g, l, y, line, sel.at.offset, sel.end, terminal.style_full(p.fg, p.selected, if p.mono { terminal.ATTR_REVERSE } else { terminal.ATTR_UNDERLINE }))
+        }
+    }
+}
+
+priv fn status(mut g: terminal.Grid, d: Desk, p: Paper) {
+    let l = d.layout
+    let y = l.rows - 2
+    let w = l.width
+    if !d.lib.warning.is_empty() {
+        write_at(mut g, l.x, y, w, d.lib.warning, p.label())
+    } else if !d.message.is_empty() {
+        write_at(mut g, l.x, y, w, d.message, p.label())
+    } else {
+        let total = d.pages.len()
+        let current = page_index(d.pages, d.row) + 1
+        let mark = for m in d.lib.books[0].marks {
+            if is_bookmark(m) && m.at == d.here { break "  ◆" }
+        } else { "" }
+        let tag = if w >= 32 { "${progress(d)}% of book" } else { "${progress(d)}%" }
+        let size = cells(tag)
+        write_at(mut g, l.x, y, w - size - 1, "Page $current / $total$mark", p.subtle())
+        write_at(mut g, l.x + w - size, y, size, tag, p.subtle())
+    }
+}
+
+@derive(Copy)
+priv struct PanelBox { x: u64, y: u64, w: u64, h: u64, step: u64, count: u64 }
+
+priv fn panel_geometry(d: Desk) -> PanelBox {
+    let cols = std.num.max<u64>(24, d.layout.cols)
+    let rows = std.num.max<u64>(8, d.layout.rows)
+    let full = cols < 88 || rows < 22 || d.panel is .Picture | .Cover
+    let w = if full { cols } else { std.num.min<u64>(83, cols - 8) }
+    let h = if full { rows } else { std.num.min<u64>(33, rows - 4) }
+    let menu = d.panel is .Context | .Commands
+    if menu {
+        w = std.num.min(w, if d.panel is .Context { 47u64 } else { 56u64 })
+        h = std.num.min(h, if d.panel is .Commands { 22u64 } else { std.num.max<u64>(8, d.options.len() + 7) })
+    }
+    let x = if menu && d.menu_x > 0 { std.num.min(d.menu_x, cols - w) } else { (cols - w) / 2 }
+    let y = if menu && d.menu_y > 0 { std.num.min(d.menu_y, rows - h) } else { (rows - h) / 2 }
+    let two = d.panel is .Find | .Marks | .Notes | .FindAll | .Settings
+    let step: u64 = if two && h >= 15 { 2 } else { 1 }
+    PanelBox { x, y, w, h, step, count: (h - 7) / step }
+}
+
+priv fn note_body(mut g: terminal.Grid, d: Desk, p: Paper, x: u64, row: u64, width: u64, last: u64) {
+    let y = row
+    if last >= row + 4 {
+        let passage = passage_text(d)
+        let index: u64 = 0
+        while index < passage.len() && y + 3 < last {
+            let line = ui.tokens.wrap_break(passage, index, passage.len(), width)
+            write_at(mut g, x, y, width, passage[index..line.end], p.subtle())
+            index = line.next
+            y += 1
+        }
+        y += 1
+    }
+    let value = "${d.edit}▏"
+    let lines: Vec<(u64,u64)> = []
+    let index: u64 = 0
+    while index < value.len() {
+        let line = ui.tokens.wrap_break(value, index, value.len(), width)
+        lines.push((index, line.end))
+        index = line.next
+    }
+    for i in lines.len().saturating_sub(last - y)..lines.len() {
+        let (start, end) = lines[i]
+        write_at(mut g, x, y, width, value[start..end], p.text())
+        y += 1
+    }
+}
+
+priv fn drawer(mut g: terminal.Grid, mut images: Images, mut zones: Vec<Zone>, d: Desk, paper: Paper) needs { SystemFonts } {
+    zones.clear()
+    let p = paper.as_panel()
+    let a = panel_geometry(d)
+    let inset: u64 = if a.w >= 46 { 3 } else { 1 }
+    let left = a.x + inset
+    let width = a.w - 2 * inset
+    let last = a.y + a.h - 2
+    let row = a.y + 5
+    stripe(mut g, a.x, a.y, a.w, a.h, p.text())
+    terminal.hline(mut g, a.x, a.y, a.w, .Single, p.label())
+    write_at(mut g, left, a.y + 1, width - 6, panel_title(d), p.heading())
+    shortcut(mut g, mut zones, p, left + width - 5, a.y + 1, "Esc ×", terminal.KEY_ESCAPE)
+    let tip = if !d.message.is_empty() { d.message.clone() } else { panel_tip(d) }
+    write_at(mut g, left, last, width, tip, if d.message.is_empty() { p.subtle() } else { p.label() })
+    if d.panel is .Cover | .Picture {
+        let drawn = if d.panel is .Cover {
+            show_art(mut g, mut images, d.art, PLATE_ID, d.plate, left, a.y + 3, width, a.h - 6, p)
+        } else {
+            write_at(mut g, left, last - 1, width, d.alt, p.subtle())
+            show_art(mut g, mut images, d.picture, PLATE_ID, d.plate, left, a.y + 3, width, a.h - 6, p)
+        }
+        if drawn { zone(mut zones, left, last, width, 1, .Shortcut(terminal.KEY_ENTER)) }
+        else { write_at(mut g, left, a.y + 3, width, "Image unavailable", p.subtle()) }
+        return
+    }
+    let info = if d.panel is .Note { "Selection" }
+        else if editing(d.panel) || d.filtering || d.panel is .Context {
+            let prompt = if d.panel is .Path { "Path" } else if d.panel is .Find | .FindAll { "Find" } else { "Filter" }
+            let field = ui.tokens.fit(d.edit, width - cells(prompt) - 6, .Left)
+            "$prompt  ›  $field▏"
+        } else if d.panel is .Files { d.dir.clone() }
+        else if d.panel is .Keys { "Right-click actions · Ctrl+K commands · Shift+F10 context menu" }
+        else { "${d.options.len()} entries   ·   / filter" }
+    write_at(mut g, left, a.y + 3, width, info, p.label())
+    terminal.hline(mut g, left, a.y + 4, width, .Single, p.divider())
+    if d.panel is .Note { note_body(mut g, d, p, left, row, width, last); return }
+    if d.panel is .Path { return }
+    let count = d.options.len()
+    if count == 0 {
+        let msg = if d.edit.is_empty() && (d.panel is .Find | .FindAll) { "Type to search" } else if searching(d) { "Searching…" }
+            else if d.panel is .Marks { "No entries yet · b to mark a line" }
+            else if d.panel is .Notes { "No annotations yet · h to highlight, a to write a note" } else { "No matches" }
+        write_at(mut g, left, row, width, msg, p.subtle())
+        return
+    }
+    let first = list_first(count, d.selected, a.count)
+    let tx = std.num.max(left, a.x + 2)
+    let room = left + width - tx
+    for j in 0..std.num.min<u64>(a.count, count - first) {
+        let i = j + first
+        let yy = row + j * a.step
+        let active = i == d.selected
+        let ink = if active { p.selected_row() } else { p.text() }
+        if active {
+            stripe(mut g, a.x + 1, yy, a.w - 2, a.step, ink)
+            write_at(mut g, a.x + 1, yy, 1, "▌", ink)
+        }
+        let item: view Choice = d.options[i]
+        let sub = if active { ink } else { p.subtle() }
+        if a.step == 2 {
+            write_at(mut g, tx, yy, room, item.label, ink)
+            write_at(mut g, tx, yy + 1, room, item.hint, sub)
+        } else if d.panel is .Keys {
+            let split = std.num.min<u64>(room / 2, 16)
+            write_at(mut g, tx, yy, split, item.hint, if active { ink } else { p.label() })
+            write_at(mut g, tx + split + 1, yy, room - split - 1, item.label, ink)
+        } else {
+            let extra = std.num.min(cells(item.hint), room / 2)
+            write_at(mut g, tx, yy, room - extra - 2, item.label, ink)
+            write_at(mut g, tx + room - extra, yy, extra, item.hint, sub)
+        }
+        zone(mut zones, a.x + 1, yy, a.w - 2, a.step, .Item(i))
+    }
+}
+
+priv fn paint(mut grid: terminal.Grid, mut images: Images, mut zones: Vec<Zone>, d: Desk, paper: Paper) needs { SystemFonts } {
+    zones.clear()
+    let l = d.layout
+    stripe(mut grid, 0, 0, l.cols, l.rows, paper.text())
+    if l.cols < 24 || l.rows < 8 {
+        write_at(mut grid, 0, 0, l.cols, "Resize to 24×8 · q quits", paper.heading())
+        return
+    }
+    if shelf_panel(d.panel) {
+        paint_shelf(mut grid, mut images, mut zones, d, paper)
+        return
+    }
+    if !(d.panel is .Read | .Commands | .Context) {
+        drawer(mut grid, mut images, mut zones, d, paper)
+        return
+    }
+    if !d.focus {
+        strips(mut grid, mut zones, d, paper.as_panel())
+        if l.rail > 0 { rail(mut grid, mut images, mut zones, d, paper) }
+    } else {
+        stripe(mut grid, 0, l.rows - 1, l.cols, 1, paper.as_panel().text())
+        shortcut(mut grid, mut zones, paper.as_panel(), 2, l.rows - 1, "f  Leave focus", 'f')
+    }
+    chapter_heading(mut grid, d, paper)
+    prose(mut grid, mut images, mut zones, d, paper)
+    status(mut grid, d, paper)
+    if !(d.panel is .Read) { drawer(mut grid, mut images, mut zones, d, paper) }
+}
+
+pub fn dump_screen(g: terminal.Grid) -> str {
+    let text = ""
+    for row in 0..g.rows {
+        for col in 0..g.cols { text.push(terminal.cell_text(g, col, row)) }
+        text.push("\n")
+    }
+    text
+}

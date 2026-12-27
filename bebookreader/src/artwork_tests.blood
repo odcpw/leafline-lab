@@ -1,0 +1,126 @@
+namespace reader
+
+priv fn plate_pixel(pic: image.Image, x: u64, y: u64) -> u32 {
+    let i = (y * pic.w.to_u64() + x) * 4
+    (pic.pixels[i].to_u32() << 16) | (pic.pixels[i + 1].to_u32() << 8) | pic.pixels[i + 2].to_u32()
+}
+
+test "cover SVG retains the publisher's size and lettering layer for the viewer" {
+    provide { SystemFonts } {
+        let doc = "<svg xmlns='http://www.w3.org/2000/svg' width='140px' height='210'><rect width='140' height='210' fill='#204020'/><path fill='#ffcc55' d='M20 40H120V60H20z'/></svg>"
+        assert artwork_dimensions(doc) == (140, 210)
+        let cover = artwork(doc)
+        assert cover.width == 140 && cover.height == 210 && cover.thumb.h == 160
+        let pic = image.decode(desktop_png(cover.source), image.Caps {})?
+        assert pic.w == 140 && pic.h == 210
+        assert plate_pixel(pic, 70, 50) == 0xffcc55
+        assert plate_pixel(pic, 70, 80) == 0x204020
+        assert artwork_dimensions(b"<?xml version='1.0'?><svg viewBox='0 0 200 110'>") == (200, 110)
+        assert artwork_dimensions(b"broken image") == (0, 0)
+        assert artwork_dimensions(b"<svg width='0' height='2'/>") == (0, 0)
+        assert artwork_dimensions(b"<svg width='oops' height='2'/>") == (0, 0)
+        assert artwork_dimensions(b"<svg viewBox='0 0 0 80'/>") == (0, 0)
+        assert artwork_dimensions(b"<svg viewBox='0,0,100,90'/>") == (100, 90)
+        assert desktop_png(b"<svg width='2' height='1'><g></svg>").is_empty()
+    }
+}
+
+test "GIF and WebP become readable PNGs with their original dimensions and colors" {
+    provide { SystemFonts } {
+        let source = image.Image { w: 1, h: 2, pixels: [7, 4, 100, 255, 100, 20, 9, 255] }
+        for bytes in [image.gif_encode(source)?, image.webp_encode(source)?] {
+            assert artwork_dimensions(bytes) == (1, 2)
+            let art = artwork(bytes)
+            assert art.thumb.pixels == source.pixels
+            assert image.decode(desktop_png(art.source), ART_CAPS)?.pixels == source.pixels
+        }
+    }
+}
+
+test "embedded PNG layers respect group position, CSS and paint order" {
+    provide { SystemFonts } {
+        let bytes = image.png_encode(image.Image { w: 1, h: 1, pixels: [20, 40, 60, 255] })?
+        let data = std.enc.base64_str(bytes, .Standard)
+        for attr in ["href", "xlink:href"] {
+            let doc = "<svg viewBox='0 0 16 12'><style>path { fill:#fff } .title { fill:#000;fill-opacity:.5 }</style><rect width='16' height='12' fill='red'/><g transform='translate(2 0)'><image width='12' height='12' $attr='data:image/png;base64,$data'/></g><path class='title' d='M0 6H16V12H0Z'/><path d='M3 7H8V10H3Z'/></svg>"
+            let pic = image.decode(desktop_png(doc), image.Caps {})?
+            assert plate_pixel(pic, 0, 0) == 0xff0000
+            assert plate_pixel(pic, 3, 1) == 0x14283c
+            assert plate_pixel(pic, 12, 9) == 0x0a141e
+            assert plate_pixel(pic, 4, 8) == 0xffffff
+        }
+    }
+}
+
+test "SVG draws live text, never follows external image references" {
+    provide { SystemFonts } {
+        let doc = "<svg width='100' height='50'><text fill='blue' x='50' y='35' font-size='30' text-anchor='middle'>Abc</text></svg>"
+        let pic = image.decode(desktop_png(doc), image.Caps {})?
+        let blue: u64 = 0
+        for i in 0..5000 {
+            if pic.pixels[i * 4] < 100 && pic.pixels[i * 4 + 2] == 255 { blue += 1 }
+        }
+        assert blue > 80
+        for href in ["file:///tmp/cover.png", "../../host.png", "https://invalid/cover", "data:image/svg+xml;base64,AA=="] {
+            let remote = "<svg width='10' height='10'><image href='$href'/></svg>"
+            assert desktop_png(remote).is_empty()
+            assert artwork(remote).width == 0
+        }
+    }
+}
+
+test "raster exports use independent full, Kitty modal, shelf and half-block sizes" {
+    provide { SystemFonts } {
+        let source = image.Image { w: 1801, h: 9, pixels: Vec.filled(1801 * 9 * 4, 255) }
+        let source_png = image.png_encode(source)?
+        let art = artwork(source_png)
+        assert artwork_dimensions(source_png) == (1801, 9)
+        assert art.thumb.w == 160
+        assert image.inspect(jacket_png(art), ART_CAPS)?.w == 170
+        assert image.inspect(desktop_png(art.source), ART_CAPS)?.w == 1801
+        for id in [PLATE_ID, SIDE_ID, 0x140001, 0x130000] {
+            let wire = kitty_upload(art, id, 70, 30)
+            let start = wire.find(";")? + 1
+            let stop = wire.find("\x1b\\")?
+            let png = std.enc.base64_decode_vec(wire[start..stop], .Standard)?
+            let info = image.inspect(png, ART_CAPS)?
+            assert info.w == if id == PLATE_ID || id == 0x140001 { 1800 } else { 256 }
+        }
+    }
+}
+
+test "tile uploads follow token and size, and disappear when not used" {
+    provide { SystemFonts } {
+        let g = terminal.new_grid(24, 10)
+        let images = Images {}
+        let p = colors(0, "", false)
+        let art = make_jacket(b"P3 1 2 255 10 20 30 40 50 60")
+        let id: u32 = 0x130001
+        assert !show_tile(mut g, mut images, art, id, "one", 1, 1, 7, 5, p)
+        images.enabled = true
+        begin_tiles(mut images)
+        assert show_tile(mut g, mut images, art, id, "one", 1, 1, 7, 5, p)
+        assert show_tile(mut g, mut images, art, 0x140002, "two", 12, 1, 7, 5, p)
+        end_tiles(mut images)
+        assert images.send.contains("a=t,") && images.tiles.len() == 2
+        assert discard_images(images).contains(kitty_delete(id))
+        images.send.clear()
+        begin_tiles(mut images)
+        assert show_tile(mut g, mut images, art, id, "one", 3, 1, 7, 5, p)
+        assert images.send.is_empty()
+        end_tiles(mut images)
+        assert images.send == kitty_delete(0x140002)
+        images.send.clear()
+        begin_tiles(mut images)
+        assert show_tile(mut g, mut images, art, id, "one", 1, 1, 8, 7, p)
+        assert images.send.contains("a=p,") && !images.send.contains("a=t,")
+        images.send.clear()
+        assert show_tile(mut g, mut images, art, id, "three", 1, 1, 8, 7, p)
+        assert images.send.starts_with(kitty_delete(id)) && images.send.contains("a=t,")
+        end_tiles(mut images)
+        images.send.clear()
+        begin_tiles(mut images)
+        end_tiles(mut images)
+        assert images.send == kitty_delete(id) && discard_images(images).is_empty()
+    }
+}

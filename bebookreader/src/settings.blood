@@ -1,0 +1,95 @@
+namespace reader
+
+@derive(Copy, Eq, std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Typeset {
+    margin: u64 = 3,
+    indent: u64 = 0,
+    gap: u64 = 1,
+    leading: u64 = 1,
+}
+
+priv fn normalized(t: Typeset) -> Typeset {
+    Typeset { margin: std.num.min<u64>(t.margin, 10), indent: std.num.min(t.indent, 8),
+        gap: std.num.min(t.gap, 3), leading: std.num.clamp<u64>(t.leading, 1, 2) }
+}
+
+priv fn settings_list(mut d: Desk) {
+    let t = d.lib.typeset
+    d.options = [
+        Choice { label: "Text width", hint: "${d.lib.width} columns", id: 0 },
+        Choice { label: "Side margins", hint: "${t.margin} columns", id: 1 },
+        Choice { label: "Paragraph gap", hint: "${t.gap} blank lines", id: 2 },
+        Choice { label: "First line indent", hint: "${t.indent} columns", id: 3 },
+        Choice { label: "Line spacing", hint: "${t.leading}×", id: 4 },
+        Choice { label: "Palette", hint: palette_name(d.lib.palette), id: 5 },
+        Choice { label: "Shelf view", hint: if d.lib.grid { "Cover grid" } else { "List" }, id: 6 },
+        Choice { label: "Discover catalogue EPUBs", hint: if d.lib.catalogue { "On" } else { "Off" }, id: 7 },
+        Choice { label: "Add a book folder", hint: "Press w inside a folder", id: 8 },
+    ]
+    for path in d.lib.roots {
+        d.options.push(Choice { label: "Watching", hint: path.clone(), path: path.clone(), folder: true, id: 9 })
+    }
+    d.options.push(Choice { label: "Restore defaults", hint: "Retain books and folders", id: 10 })
+    d.selected = std.num.min(d.selected, d.options.len() - 1)
+}
+
+priv fn watch_folder(mut d: Desk, path: str) needs { std.sys.Fs } {
+    let i = d.lib.roots.find_index { folder => folder == path }
+    if i is .Some(index) {
+        let _ = d.lib.roots.try_remove(index)
+        d.message = "Stopped watching · $path"
+    } else {
+        let info = std.sys.Fs.stat(path) ?? { d.message = "Folder unavailable"; return }
+        if !(info.kind is .Dir) || scan_root(path) != path || (std.sys.Fs.resolve(path) ?? "") != path {
+            d.message = "Choose a visible folder, not a symlink or filesystem root"
+            return
+        }
+        d.lib.roots.push(path.clone())
+        d.message = "Watching · $path"
+    }
+    d.rescan = true
+    d.dirty = true
+    if d.panel is .Settings { d.filtering = false; settings_list(mut d) }
+}
+
+priv fn cycle_value(n: u64, lo: u64, hi: u64, step: u64, up: bool) -> u64 {
+    if up { if n + step > hi { lo } else { n + step } }
+    else if n < lo + step { hi } else { n - step }
+}
+
+priv fn adjust(mut d: Desk, up: bool) needs { std.sys.Fs, std.sys.Env } {
+    if d.selected >= d.options.len() { return }
+    let which = d.options[d.selected].id
+    let t = d.lib.typeset
+    match which {
+        0 => d.lib.width = cycle_value(d.lib.width, 32, 110, 2, up),
+        1 => t.margin = cycle_value(t.margin, 0, 10, 1, up),
+        2 => t.gap = cycle_value(t.gap, 0, 3, 1, up),
+        3 => t.indent = cycle_value(t.indent, 0, 8, 1, up),
+        4 => t.leading = 3 - t.leading,
+        5 => d.lib.palette = cycle_value(d.lib.palette, 0, 2, 1, up),
+        6 => d.lib.grid = !d.lib.grid,
+        7 => { d.lib.catalogue = !d.lib.catalogue; d.rescan = true },
+        8 => { start_panel(mut d, .Files); return },
+        9 => { let path = d.options[d.selected].path.clone(); browse(mut d, path); return },
+        10 => {
+            d.lib.width = 72
+            d.lib.palette = 0
+            d.focus = false
+            d.lib.focus = false
+            d.lib.grid = true
+            d.lib.catalogue = true
+            t = Typeset {}
+            d.rescan = true
+        },
+        _ => return,
+    }
+    if d.lib.typeset != t { d.lines.clear() }
+    d.lib.typeset = t
+    let size = d.layout
+    reflow(mut d, size.cols, size.rows)
+    d.filtering = false
+    settings_list(mut d)
+    d.dirty = true
+}

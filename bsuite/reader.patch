@@ -1,0 +1,219 @@
+--- a/flow.blood
++++ b/flow.blood
+@@ -235,37 +235,3 @@
+     }
+     .None
+ }
+-
+-/// Non-overlapping literal matches in reading order. Never copy or lowercase a
+-/// chapter; stop at the requested cap even halfway through the first paragraph.
+-pub fn search_book(book: Book, query: str, limit: u64) -> Vec<Hit> {
+-    let hits: Vec<Hit> = []
+-    let term = query.trim_view()
+-    if limit == 0 || term.is_empty() { return hits }
+-    let needle = make_needle(term)
+-    let fast = term.len() <= 128 && term.is_ascii()
+-    for chapter in 0..book.chapters.len() {
+-        for block in 0..book.chapters[chapter].blocks.len() {
+-            let s: view str = book.chapters[chapter].blocks[block]
+-            if s.len() < needle.folded.len() { continue }
+-            let ascii = fast && s.is_ascii()
+-            let from: u64 = 0
+-            while from < s.len() {
+-                let offset: u64 = if ascii {
+-                    let pos = std.text.find_fold_from(s, term, from) ?? s.len()
+-                    if pos == s.len() { break }
+-                    from = pos + term.len()
+-                    pos
+-                } else {
+-                    let .Some((pos, end)) = find_unicode(s, needle, from) else { break }
+-                    from = end
+-                    pos
+-                }
+-                let at = Spot { chapter, block, offset }
+-                hits.push(Hit { at, end: from, preview: hit_preview(s, offset) })
+-                if hits.len() >= limit { return hits }
+-            }
+-        }
+-    }
+-    hits
+-}
+--- a/art.blood
++++ b/art.blood
+@@ -24,8 +24,7 @@
+ /// JPEG can perform most of the reduction in the decoder, in eighths.
+ priv fn raster_pixels(bytes: [u8], header: image.Header, w: u32, h: u32) -> image.Image fails { image.Error } {
+     let source = if header.format == .Jpeg {
+-        let ratio = std.num.max(header.w, header.h) / std.num.max(w, h)
+-        let scale: u32 = if ratio >= 8 { 1 } else if ratio >= 4 { 2 } else if ratio >= 2 { 4 } else { 8 }
++        let scale = jpeg_scale(header, w, h)
+         image.jpeg_decode_with(bytes, ART_CAPS, image.JpegOptions { scale })?
+     } else {
+         image.decode(bytes, ART_CAPS)?
+@@ -39,11 +38,11 @@
+     Jacket { width, height, source: move source, thumb: move thumb }
+ }
+
+-priv fn decode_jacket(bytes: [u8]) -> Jacket fails { image.Error } {
++priv fn staged_jacket(bytes: [u8], mut scratch: DecodeScratch) -> Jacket fails { image.Error } {
+     let header = image.inspect(bytes, ART_CAPS)?
+     if header.w > 8192 || header.h > 8192 { return Jacket {} }
+     let (w, h) = picture_size(header.w, header.h, 160, 160)
+-    new_jacket(bytes, header.w, header.h, raster_pixels(bytes, header, w, h)?)
++    new_jacket(bytes, header.w, header.h, shared_raster(bytes, header, w, h, 0, mut scratch)?)
+ }
+
+ /// Decode a small raster for half-block redraws. `artwork` also accepts SVG.
+@@ -52,13 +51,14 @@
+     decode_jacket(bytes) ?? Jacket {}
+ }
+
+-pub fn artwork(bytes: [u8]) -> Jacket needs { SystemFonts } {
+-    let art = make_jacket(bytes)
++priv fn staged_art(bytes: [u8], mut scratch: DecodeScratch) -> Jacket needs { SystemFonts } {
++    if bytes.len() == 0 || bytes.len() > ART_BYTES { return Jacket {} }
++    let art = staged_jacket(bytes, mut scratch) ?? Jacket {}
+     if art.width > 0 { return art }
+     let (width, height) = vector_size(bytes)
+     if width == 0 { return Jacket {} }
+     let (w, h) = picture_size(width, height, 160, 160)
+-    let thumb = vector_pixels(bytes, w, h) ?? return Jacket {}
++    let thumb = paint_vector(bytes, w, h, mut scratch) ?? return Jacket {}
+     new_jacket(bytes, width, height, move thumb)
+ }
+
+--- a/artwork_svg.blood
++++ b/artwork_svg.blood
+@@ -123,7 +123,7 @@
+     for parent in stack { doc.push(parent.start) }
+ }
+
+-priv fn vector_pixels(src: [u8], w: u32, h: u32) -> image.Image
++priv fn paint_vector(src: [u8], w: u32, h: u32, mut scratch: DecodeScratch) -> image.Image
+     needs { SystemFonts } fails { svg.Error, xml.Error } {
+     let pen = FontPen {}
+     let vp = svg.probe_svg_viewport(src, w.to_u64(), h.to_u64())?
+@@ -173,7 +173,7 @@
+             images += 1
+             if images > 16 { fail svg.Error.InvalidDimension }
+             vector_flush(mut doc, stack, vp, mut canvas)
+-            if !embedded_image(mut canvas, stack, src, t, vp, mut pixel_budget) { fail svg.Error.InvalidDimension }
++            if !embedded_image(mut canvas, stack, src, t, vp, mut pixel_budget, mut scratch) { fail svg.Error.InvalidDimension }
+             if t.kind is .EmptyTag { continue }
+             name = "g"
+             start = "<g>"
+--- a/artwork_embedded.blood
++++ b/artwork_embedded.blood
+@@ -2,7 +2,7 @@
+
+ // Never follow a filename or URL, including file:, ../ links and nested SVG.
+ // The EPUB loader resolves archive-local resources into data URLs first.
+-priv fn embedded_bytes(t: xml.Token, src: [u8]) -> Vec<u8> {
++priv fn encoded_fallback(t: xml.Token, src: [u8]) -> Vec<u8> {
+     let .Some(attr) = t.attr(src, "href") else { return [] }
+     let url = attr.value(src).trim()
+     let pair = url.split_once(",") ?? return []
+@@ -19,7 +19,7 @@
+ }
+
+ priv fn embedded_image(mut canvas: svg.Canvas, stack: Vec<VectorTag>, src: [u8], t: xml.Token,
+-    vp: svg.Viewport, mut budget: u64) -> bool {
++    vp: svg.Viewport, mut budget: u64, mut scratch: DecodeScratch) -> bool {
+     let tf = vp.root_tf
+     let opacity = 1.0
+     for parent in stack {
+@@ -56,7 +56,7 @@
+     // Filter to the displayed extent before sampling through the inverse transform.
+     let rw = std.num.clamp((dw * std.f64.sqrt(tf.a * tf.a + tf.b * tf.b)).round(), 1.0, 2400.0).to_u32()
+     let rh = std.num.clamp((dh * std.f64.sqrt(tf.c * tf.c + tf.d * tf.d)).round(), 1.0, 2400.0).to_u32()
+-    let raster = raster_pixels(data, head, rw, rh) ?? return false
++    let raster = shared_raster(data, head, rw, rh, t.start, mut scratch) ?? return false
+     if head.format == .Jpeg && opacity == 1.0 && tf.b == 0.0 && tf.c == 0.0 && tf.a > 0.0 && tf.d > 0.0
+         && std.f64.abs(tf.a * dx + tf.e) < 0.5 && std.f64.abs(tf.d * dy + tf.f) < 0.5
+         && rw.to_u64() == canvas.width && rh.to_u64() == canvas.height {
+--- a/plates.blood
++++ b/plates.blood
+@@ -8,14 +8,14 @@
+     std.path.join(base, "bebookreader/shelf")
+ }
+
+-priv fn cache_jacket(art: Jacket, bytes: [u8]) -> str needs { SystemFonts, std.sys.Fs, std.sys.Env } {
++priv fn cache_jacket(art: Jacket, bytes: [u8], mut scratch: DecodeScratch) -> str needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+     if art.width == 0 { return "" }
+     let dir = thumb_dir()
+     if dir.is_empty() { return "" }
+     let stamp = std.hash.xxh64(bytes, 0)
+     let path = std.path.join(dir, "$stamp.png")
+     if (try std.sys.Fs.lstat(path)) is .Ok(info) && info.kind is .File && info.len > 0 { return path }
+-    let png = jacket_png(art)
++    let png = shelf_png(art, bytes, mut scratch)
+     if png.is_empty() { return "" }
+     let app_dir = std.path.parent(dir) ?? return ""
+     let cache = std.path.parent(app_dir) ?? return ""
+@@ -28,8 +28,8 @@
+ }
+
+ pub fn cache_cover(book: Book) -> str needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+-    let art = artwork(book.cover.view_of())
+-    cache_jacket(art, book.cover.view_of())
++    let (_, thumb) = prepared_cover(book.cover.view_of())
++    thumb
+ }
+
+ priv fn prepare_thumbs(mut d: Desk) needs { std.sys.Fs, std.sys.Env } {
+--- a/state.blood
++++ b/state.blood
+@@ -141,8 +141,7 @@
+ }
+
+ priv fn open_desk(move lib: Library, move book: Book, path: str) -> Desk needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+-    let art = artwork(book.cover.view_of())
+-    let thumb = cache_jacket(art, book.cover.view_of())
++    let (art, thumb) = prepared_cover(book.cover.view_of())
+     let _ = index_volume(mut lib, path, book, thumb, true)
+     let d = assemble(move lib, move book, move art)
+     d.dir = std.path.parent(path) ?? "."
+--- a/epub_nav_images.blood
++++ b/epub_nav_images.blood
+@@ -4,6 +4,7 @@
+     if !src.starts_with("data:image/") || src.len() > BOOK_ENTRY_LIMIT { return [] }
+     let .Ok(pair) = try src.split_once(",") else { return [] }
+     if pair.before.ends_with(";base64") {
++        if (try std.enc.base64_decode_vec(pair.after, .Standard)) is .Ok(data) { return data }
+         let clean = pair.after.replace("\n", "").replace("\r", "").replace(" ", "").replace("\t", "")
+         return std.enc.base64_decode_vec(clean, .Standard) ?? []
+     }
+@@ -80,18 +81,20 @@
+
+ priv fn epub_image_source(data: [u8]) -> str fails { xml.Error } {
+     let scan = epub_scanner(data)
+-    let src = ""
++    // Avoid materializing large href values if a following path or text
++    // means we need the entire SVG anyway.
++    let src: Option<xml.Token> = .None
+     while scan.next()? is .Token(t) {
+         if !(t.kind is .StartTag | .EmptyTag) { continue }
+         let buf = scan.buffer()
+         if t.named(buf, "image") {
+-            if !src.is_empty() { return "" }
+-            src = epub_attr(t, buf, "href")
++            if src is .Some(prev) && !epub_attr(prev, buf, "href").is_empty() { return "" }
++            src = .Some(t)
+         } else if t.named(buf, "img") { return epub_attr(t, buf, "src") }
+         else if t.named(buf, "object") && epub_attr(t, buf, "type").starts_with("image/") { return epub_attr(t, buf, "data") }
+         else if epub_drawing(std.text.from_utf8_lossy(t.local(buf))) { return "" }
+     }
+-    src
++    if src is .Some(t) { epub_attr(t, scan.buffer(), "href") } else { "" }
+ }
+
+ priv fn epub_image_mime(path: str) -> str {
+@@ -117,6 +120,8 @@
+         let .Token(t) = step else { break }
+         if !(t.kind is .StartTag | .EmptyTag) || !t.named(scan.buffer(), "image") { continue }
+         let .Some(a) = t.attr(scan.buffer(), "href") else { continue }
++        let raw = a.raw_value(scan.buffer())
++        if raw.len() >= 11 && std.bytes.eq(raw[..11], b"data:image/") { continue }
+         let src = a.value(scan.buffer())
+         if src.trim_view().starts_with("data:image/") || src.starts_with("#") { continue }
+         out.push_bytes(scan.buffer()[at..a.value_start])

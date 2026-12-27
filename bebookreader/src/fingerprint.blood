@@ -1,0 +1,58 @@
+namespace reader
+
+// Match Leafline's chapter fingerprint: little-endian u64 block counts and
+// UTF-8 byte lengths. Never include the resolved title, author or filename.
+priv fn fingerprint_length(mut digest: std.hash.Blake3, n: u64) {
+    let bytes = [0u8; 8]
+    std.bytes.store_u64_le_slice(mut bytes, 0, n)
+    digest.update(bytes)
+}
+
+priv fn fingerprint_plate(chapter: Chapter) -> bool {
+    if chapter.figures.is_empty() { return false }
+    // Older versions of the EPUB decoder supplied an illustration placeholder.
+    for block in chapter.blocks {
+        if !block.is_empty() && block != "[Illustration]" { return false }
+    }
+    true
+}
+
+/// Content identity for reattaching positions and annotations after a move.
+/// An empty result means the book alone doesn't contain enough information.
+pub fn book_fingerprint(book: Book) -> str {
+    // Set only for image-only books: resource CRCs and sizes are available
+    // to the EPUB decoder but not to the shelf.
+    if !book.image_digest.is_empty() { return book.image_digest.clone() }
+    let digest = std.hash.Blake3.new()
+    let text = false
+    for chapter in book.chapters {
+        if fingerprint_plate(chapter) { continue }
+        text = true
+        fingerprint_length(mut digest, chapter.blocks.len())
+        for block in chapter.blocks {
+            fingerprint_length(mut digest, block.len())
+            digest.update(block)
+        }
+    }
+    if text { return std.enc.hex_32(digest.finish()) }
+
+    let images = false
+    for chapter in book.chapters {
+        for fig in chapter.figures {
+            if fig.embedded.is_empty() { return "" }
+            digest.update(fig.embedded)
+            images = true
+        }
+    }
+    if images { std.enc.hex_32(digest.finish()) } else { "" }
+}
+
+// A legacy/resource-only book without the decoder's digest must not match
+// another comic just because both have internal files named "page1.jpg".
+priv fn file_fingerprint(path: str, book: Book) -> str needs { std.sys.Fs } {
+    let digest = book_fingerprint(book)
+    if !digest.is_empty() { return digest }
+    let raw = std.sys.Fs.read_regular_bounded(path, 128 * 1024 * 1024) ?? return ""
+    if raw.is_empty() { return "" }
+    std.enc.hex_32(std.hash.blake3(raw.view_of()))
+}

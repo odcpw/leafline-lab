@@ -1,0 +1,67 @@
+namespace reader
+
+// The worker never owns the terminal or a library. Only the event loop applies
+// results, so cancellation, a changed watch root or a new query can't commit
+// stale progress or reorder an unrelated list. Bound both queues to one book.
+@derive(Copy, Eq)
+priv enum JobKind { Open, Index, Search }
+
+priv struct Job {
+    kind: JobKind, path: str, query: str = "", index: u64 = 0, limit: u64 = 500,
+}
+
+priv struct Completed {
+    job: Job, book: Option<Book> = .None, reason: str = "", matches: Vec<Choice> = [],
+}
+
+priv fn background(requests: std.sync.Channel<Job>, results: std.sync.Channel<Completed>) needs { std.sys.Fs } {
+    loop {
+        let job = requests.recv() ?? return
+        let done = Completed { job: move job }
+        match read_book(done.job.path) {
+            .Err(reason) => done.reason = move reason,
+            .Ok(book) => {
+                if done.job.kind == .Search {
+                    collect_matches(mut done.matches, book, done.job.query, done.job.index, done.job.limit)
+                } else { done.book = .Some(move book) }
+            },
+        }
+        if results.try_send(move done).is_err() { return }
+    }
+}
+
+priv fn apply_job(mut d: Desk, move done: Completed) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let Completed { job, book, reason, matches } = move done
+    match job.kind {
+        .Open => {
+            d.opening.clear()
+            let .Some(next) = move book else { d.message = move reason; d.pending_hit = .None; return }
+            let hit = d.pending_hit
+            let term = std.mem.take(mut d.shelf_term)
+            load_desk(mut d, move next, job.path)
+            if hit is .Some(spot) { land_result(mut d, spot, term) }
+        },
+        .Search => {
+            if !(d.panel is .FindAll) || d.shelf_term != job.query || d.scanned != job.index { return }
+            d.scanned += 1
+            if job.index >= d.lib.books.len() || d.lib.books[job.index].path != job.path || d.lib.books[job.index].hidden { return }
+            if !reason.is_empty() { d.skipped += 1 }
+            for entry in move matches { d.options.push(move entry) }
+        },
+        .Index => {
+            if d.discovery.pending != job.path { return }
+            d.discovery.pending.clear()
+            if !d.rescan && accept_import(mut d, job.path, move book) { refresh_shelf(mut d) }
+        },
+    }
+}
+
+priv fn next_job(d: Desk, search: bool) -> Option<Job> {
+    if !d.opening.is_empty() { return .Some(Job { kind: .Open, path: d.opening.clone() }) }
+    if search && d.scanned > 0 && !d.lib.books[d.scanned].hidden {
+        return .Some(Job { kind: .Search, path: d.lib.books[d.scanned].path.clone(),
+            query: d.shelf_term.clone(), index: d.scanned, limit: 500 - d.options.len() })
+    }
+    if !d.discovery.pending.is_empty() { return .Some(Job { kind: .Index, path: d.discovery.pending.clone() }) }
+    .None
+}

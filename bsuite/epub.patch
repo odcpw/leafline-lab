@@ -1,0 +1,54 @@
+--- a/epub_markup.blood
++++ b/epub_markup.blood
+@@ -38,28 +38,6 @@
+     }
+ }
+
+-priv fn epub_run(t: xml.Token, buf: [u8]) -> str {
+-    let raw = t.content(buf)
+-    if t.kind is .Cdata { return std.text.from_utf8_lossy(raw) }
+-    let start: u64 = 0
+-    let out = ""
+-    for i in 0..raw.len() {
+-        if raw[i] != '&' { continue }
+-        let end = i + 1
+-        while end < raw.len() && end <= i + 10 && std.text.is_ascii_alnum(raw[end]) { end += 1 }
+-        if end >= raw.len() || raw[end] != ';' { continue }
+-        let named = epub_entity(std.text.from_utf8_lossy(raw[i + 1..end]))
+-        if !named.is_empty() {
+-            out.push(xml.decode(raw[start..i]))
+-            out.push(named)
+-            start = end + 1
+-        }
+-    }
+-    if start == 0 { return xml.decode(raw) }
+-    out.push(xml.decode(raw[start..raw.len()]))
+-    out
+-}
+-
+ priv fn epub_heading(tag: str) -> bool {
+     match tag {
+         "hgroup" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => true,
+@@ -148,13 +126,15 @@
+ // search, and emphasis are all UTF-8 byte positions in this same string.
+ priv fn epub_text_run(mut page: EpubPage, mut run: EpubRun, text: str) {
+     let start = run.text.len()
+-    for c in text.chars() {
+-        if std.text.is_whitespace(c) {
+-            run.space = true
+-        } else if c >= 32 && (c < 127 || c > 159) && c != 0xfeff && (c < 0x202a || c > 0x202e) {
+-            if run.space && !run.text.is_empty() { run.text.push(" ") }
+-            run.space = false
+-            run.text.push_char(c)
++    if !append_prose(mut run, text) {
++        for c in text.chars() {
++            if std.text.is_whitespace(c) {
++                run.space = true
++            } else if c >= 32 && (c < 127 || c > 159) && c != 0xfeff && (c < 0x202a || c > 0x202e) {
++                if run.space && !run.text.is_empty() { run.text.push(" ") }
++                run.space = false
++                run.text.push_char(c)
++            }
+         }
+     }
+     if (run.bold > 0 || run.italic > 0) && start < run.text.len() {

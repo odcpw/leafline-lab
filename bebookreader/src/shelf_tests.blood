@@ -1,0 +1,377 @@
+namespace reader
+
+test "shelf restores preferences and independent positions after reopening a book" {
+    let env = std.sys.EnvMap.from([("HOME", "/home/user"), ("XDG_DATA_HOME", "/data/")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env) } {
+        let lib = load_library()
+        assert lib.books.is_empty() && lib.warning.is_empty()
+        assert lib.palette == 0 && lib.width == 72
+        lib.palette = 2
+        lib.width = 88
+        let book = Book { title: "Title", author: "Writer", start: 1, chapters: [] }
+        let path: str = "/books/春の本.epub"
+        open_volume(mut lib, path, book)
+        assert lib.books[0].at == Spot { chapter: 1 }
+        let at = Spot { chapter: 2, block: 13, offset: 57 }
+        lib.books[0].at = at
+        lib.books[0].percent = 26
+        assert toggle_mark(mut lib.books[0], at, "A bookmark")
+        let note: str = "a \"quote\"\nwith a second line and 猫"
+        put_note(mut lib.books[0], at, "Passage", note)
+        open_volume(mut lib, "/books/copy.epub", book)
+        open_volume(mut lib, "/books/third.epub", book)
+        assert save_library(mut lib)
+        assert std.sys.Fs.exists("/data/bebookreader/library.json")?
+        assert !std.sys.Fs.exists("/home/user")?
+
+        let again = load_library()
+        assert again.warning.is_empty()
+        assert again.palette == 2 && again.width == 88
+        assert again.books[0].path == "/books/third.epub"
+        book.title = "Revised title"
+        book.author = "New author"
+        open_volume(mut again, path, book)
+        assert again.books.len() == 3
+        assert again.books[0].title == book.title && again.books[0].author == book.author
+        assert again.books[0].at == at && again.books[0].percent == 26
+        assert again.books[0].marks.len() == 2
+        assert again.books[0].marks[0].label == "A bookmark"
+        assert again.books[0].marks[1].note == note
+        assert again.books[1].path == "/books/third.epub"
+        assert again.books[2].path == "/books/copy.epub"
+        assert again.books[2].percent == 0 && again.books[2].marks.is_empty()
+        assert save_library(mut again)
+        assert load_library().books[0].path == path
+        assert std.sys.Fs.exists("/data/bebookreader/progress.json")?
+        assert std.sys.Fs.list("/data/bebookreader")?.len() == 2
+    }
+}
+
+test "shelf bookmarks and notes at the same spot are independent and in reading order" {
+    let a = Spot { block: 2, offset: 6 }
+    let b = Spot { block: 2, offset: 8 }
+    let c = Spot { chapter: 1 }
+    let vol = Volume { path: "/book", title: "Book", author: "", at: a, percent: 0 }
+    put_note(mut vol, a, "", "")
+    assert vol.marks.is_empty()
+    assert toggle_mark(mut vol, c, "Last")
+    put_note(mut vol, b, "Original", "Old text")
+    assert toggle_mark(mut vol, b, "Bookmark")
+    assert toggle_mark(mut vol, a, "First")
+    put_note(mut vol, b, "Updated", "New text")
+    assert vol.marks.len() == 4
+    assert vol.marks[0].at == a && vol.marks[3].at == c
+    assert vol.marks[1].label == "Bookmark" && vol.marks[2].label == "Updated"
+    assert !toggle_mark(mut vol, b, "Bookmark")
+    assert vol.marks[1].note == "New text"
+    assert toggle_mark(mut vol, b, "Kept")
+    put_note(mut vol, b, "", "")
+    assert vol.marks.len() == 3 && vol.marks[1].label == "Kept"
+}
+
+test "shelf falls back to HOME for relative XDG paths and refuses relative HOME" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("XDG_DATA_HOME", "relative")
+        std.sys.Env.Test.set("HOME", "also-relative")
+        assert !load_library().warning.is_empty()
+        let lib = Library {}
+        assert !save_library(mut lib)
+        std.sys.Env.Test.set("HOME", "/home/reader")
+        assert save_library(mut lib)
+        assert std.sys.Fs.exists("/home/reader/.local/share/bebookreader/library.json")?
+    }
+}
+
+test "shelf never overwrites a missing-format, corrupt, or unreadable library" {
+    let env = std.sys.EnvMap.from([("XDG_DATA_HOME", "/data")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env) } {
+        let path: str = "/data/bebookreader/library.json"
+        std.sys.Fs.make_dir_all("/data/bebookreader")?
+        for bad in ["", "{", "{}", "{\"version\":2,\"books\":[],\"palette\":0,\"width\":72}"] {
+            std.sys.write_text(path, bad)?
+            let broken = load_library()
+            assert !broken.warning.is_empty()
+            assert !save_library(mut broken)
+            let before = Library {}
+            assert !save_library(mut before)
+            assert std.sys.Fs.read_text(path)? == bad
+        }
+        let fresh = Library {}
+        std.sys.Fs.write(path, [255])?
+        let failed = load_library()
+        assert !failed.warning.is_empty()
+        assert !save_library(mut fresh)
+        assert std.sys.Fs.read(path)?[0] == 255
+        std.sys.Fs.remove(path)?
+        assert !save_library(mut failed)
+        std.sys.Fs.symlink("/missing", path)?
+        assert !load_library().warning.is_empty()
+        assert !save_library(mut fresh)
+        assert std.sys.Fs.read_link(path)? == "/missing"
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.make_dir_all(path)?
+        assert !load_library().warning.is_empty()
+        assert !save_library(mut fresh)
+        assert std.sys.Fs.stat(path)?.kind is .Dir
+    }
+}
+
+test "shelf refuses stale readers after another writer creates, edits, or deletes the file" {
+    let env = std.sys.EnvMap.from([("XDG_DATA_HOME", "/data")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env) } {
+        let path: str = "/data/bebookreader/library.json"
+        let writer = load_library()
+        let early = load_library()
+        let book = Book { title: "A", author: "B", chapters: [] }
+        open_volume(mut writer, "/book.epub", book)
+        put_note(mut writer.books[0], Spot {}, "Here", "Draft")
+        assert save_library(mut writer)
+        assert !save_library(mut early)
+        assert !early.warning.is_empty()
+
+        let other = load_library()
+        put_note(mut writer.books[0], Spot {}, "Here", "Final")
+        assert save_library(mut writer)
+        let latest = std.sys.Fs.read_text(path)?
+        other.books[0].percent = 57
+        assert !save_library(mut other)
+        assert !other.warning.is_empty()
+        assert other.books[0].percent == 57 && other.books[0].marks[0].note == "Draft"
+        assert std.sys.Fs.read_text(path)? == latest
+        assert load_library().books[0].marks[0].note == "Final"
+
+        std.sys.Fs.remove(path)?
+        assert !save_library(mut writer)
+        assert !writer.warning.is_empty()
+        assert !std.sys.Fs.exists(path)?
+    }
+}
+
+test "shelf enforces its 16 MiB limit on both encoded output and otherwise valid input" {
+    let env = std.sys.EnvMap.from([("XDG_DATA_HOME", "/data")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env) } {
+        let path: str = "/data/bebookreader/library.json"
+        let lib = load_library()
+        open_volume(mut lib, "/book.epub", Book { title: "A", author: "B", chapters: [] })
+        assert save_library(mut lib)
+        let saved = std.sys.Fs.read_text(path)?
+        let padding = std.text.repeat(" ", 16 * 1024 * 1024)
+        put_note(mut lib.books[0], Spot {}, "Here", padding)
+        assert !save_library(mut lib)
+        assert std.sys.Fs.read_text(path)? == saved
+        assert lib.books[0].marks[0].note.len() == padding.len()
+        put_note(mut lib.books[0], Spot {}, "Here", "")
+        assert save_library(mut lib)
+        saved.push(padding)
+        std.sys.write_text(path, saved)?
+        assert !load_library().warning.is_empty()
+        assert !save_library(mut lib)
+        assert std.sys.Fs.stat(path)?.len == saved.len()
+    }
+}
+
+test "shelf reads version one path-only records and preserves settings and old notes" {
+    let env = std.sys.EnvMap.from([("XDG_DATA_HOME", "/data")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env) } {
+        let old = """
+        {"version":1,"books":[{"path":"/book.txt","title":"Old","author":"A",
+          "at":{"chapter":0,"block":0,"offset":4},"percent":30,
+          "marks":[{"at":{"chapter":0,"block":0,"offset":1},"label":"Quote","note":"Legacy"}]}],
+         "palette":2,"width":80}
+        """
+        std.sys.Fs.make_dir_all("/data/bebookreader")?
+        std.sys.write_text("/data/bebookreader/library.json", old)?
+        let lib = load_library()
+        assert lib.warning.is_empty() && lib.books.len() == 1
+        assert lib.grid && lib.catalogue && !lib.focus && lib.roots.is_empty()
+        assert lib.width == 80 && lib.palette == 2
+        assert lib.books[0].added > 0 && lib.books[0].digest.is_empty()
+        let order = lib.books[0].added
+        let .Ok(book) = decode_book("/book.txt", "Chapter one.") else { assert false; return }
+        std.sys.write_text("/book.txt", "Chapter one.")?
+        assert index_volume(mut lib, "/book.txt", book, "", false) == 0
+        assert lib.books.len() == 1 && lib.books[0].added == order
+        assert lib.books[0].at.offset == 4 && lib.books[0].digest.len() == 64
+        assert lib.books[0].marks[0].end == 0 && lib.books[0].marks[0].note == "Legacy"
+        lib.roots = ["/z", "/a", "/z"]
+        lib.grid = false
+        lib.catalogue = false
+        lib.focus = true
+        lib.typeset = Typeset { indent: 3, leading: 2, margin: 4, gap: 0 }
+        assert save_library(mut lib)
+        let again = load_library()
+        assert !again.grid && !again.catalogue && again.focus
+        assert again.roots == ["/a", "/z"] && again.typeset == lib.typeset
+        assert again.books[0].digest == book_fingerprint(book)
+        assert again.books[0].marks[0].note == "Legacy"
+    }
+}
+
+test "shelf fingerprints frame UTF-8 bytes, ignore metadata and skip image-only plates" {
+    let plate = Chapter { title: "Map", blocks: [""], figures: [Figure { block: 0, path: "map.svg" }] }
+    let text = Chapter { title: "I", blocks: ["猫", "abc"] }
+    let book = Book { title: "A", author: "B", chapters: [plate.clone(), text] }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u64_le(2)
+    bytes.push_u64_le(3)
+    bytes.push_str("猫")
+    bytes.push_u64_le(3)
+    bytes.push_str("abc")
+    let digest = std.enc.hex_32(std.hash.blake3(bytes.view_of()))
+    assert book_fingerprint(book) == digest
+    book.title = "Revised"
+    book.author = "New author"
+    book.chapters[1].title = "One"
+    assert book_fingerprint(book) == digest
+    book.chapters[1].blocks = ["猫a", "bc"]
+    assert book_fingerprint(book) != digest
+    book.chapters = [move plate]
+    book.image_digest = digest.clone()
+    assert book_fingerprint(book) == digest
+    book.image_digest.clear()
+    assert book_fingerprint(book).is_empty()
+    book.chapters[0].figures[0].embedded = [1, 2, 3]
+    assert book_fingerprint(book) == std.enc.hex_32(std.hash.blake3([1u8, 2, 3]))
+}
+
+test "shelf copies remain independent, moves preserve history and replacement books never inherit it" {
+    let env = std.sys.EnvMap.from([("XDG_DATA_HOME", "/data")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env) } {
+        let a: str = "/first.txt"
+        let b: str = "/second.txt"
+        let moved: str = "/renamed.txt"
+        let body: str = "First.\n\nThe second paragraph."
+        std.sys.write_text(a, body)?
+        std.sys.write_text(b, body)?
+        let .Ok(book) = decode_book(a, body) else { assert false; return }
+        book.start_block = 1
+        book.start_offset = 2
+        let lib = load_library()
+        assert first_visible(lib).is_empty()
+        assert index_volume(mut lib, a, book, "/thumb.png", true) == 0
+        let start = Spot { block: 1, offset: 2 }
+        assert lib.books[0].start == start && lib.books[0].at == start
+        assert lib.books[0].stamp == "v2:${body.len()}-0"
+        let added = lib.books[0].added
+        let pos = Spot { block: 1, offset: 4 }
+        lib.books[0].at = pos
+        lib.books[0].percent = 35
+        assert toggle_mark(mut lib.books[0], pos, "Bookmark")
+        put_note(mut lib.books[0], pos, "Original", "Private note")
+        assert index_volume(mut lib, b, book, "", false) == 1
+        assert lib.books[1].added > added && lib.books[1].marks.is_empty()
+        assert first_visible(lib) == a && lib.books[1].at == start
+        assert index_volume(mut lib, b, book, "", true) == 0
+        assert lib.books[0].path == b && lib.books[0].percent == 0
+        lib.books[0].percent = 8
+        assert save_library(mut lib)
+
+        let again = load_library()
+        std.sys.Fs.rename(a, moved)?
+        assert file_stamp(a).is_empty()
+        book.title = "Better title"
+        assert index_volume(mut again, moved, book, "", false) == 1
+        assert again.books.len() == 2 && again.books[0].path == b
+        assert again.books[1].path == moved && again.books[1].at == pos
+        assert again.books[1].title == book.title && again.books[1].added == added
+        assert again.books[1].thumb == "/thumb.png" && again.books[1].marks.len() == 2
+        assert again.books[1].marks[1].note == "Private note"
+        assert save_library(mut again)
+        let before = std.json.decode<Map<str, u64>>(std.sys.Fs.read_text("/data/bebookreader/progress.json")?)?
+        assert !before.contains(a) && before.get(moved)? == 35 && before.get(b)? == 8
+
+        let other = book.clone()
+        other.chapters[0].blocks = ["Different contents with the same title."]
+        std.sys.write_text(moved, other.chapters[0].blocks[0])?
+        assert index_volume(mut again, moved, other, "", false) == 2
+        assert again.books[0].path == b && again.books[1].hidden
+        assert again.books[2].marks.is_empty() && again.books[2].percent == 0
+        assert !again.books[2].hidden && again.books[2].added > added
+        std.sys.write_text(moved, body)?
+        assert index_volume(mut again, moved, book, "", true) == 0
+        assert again.books.len() == 3 && !again.books[0].hidden
+        assert again.books[0].at == pos && again.books[0].marks.len() == 2
+        assert again.books[1].path == b && again.books[2].hidden
+        assert again.books[1].marks.is_empty() && again.books[1].percent == 8
+    }
+}
+
+test "shelf hidden and finished flags survive scans; progress lists only visible paths" {
+    let env = std.sys.EnvMap.from([("XDG_DATA_HOME", "/data")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env) } {
+        let a: str = "/a.txt"
+        let z: str = "/z.txt"
+        let export: str = "/data/bebookreader/progress.json"
+        let lib = Library {}
+        let book = Book { title: "A", author: "B", chapters: [Chapter { title: "", blocks: ["Body"] }] }
+        std.sys.write_text(a, "Body")?
+        std.sys.write_text(z, "Body")?
+        assert index_volume(mut lib, z, book, "", false) == 0
+        assert index_volume(mut lib, a, book, "", false) == 1
+        lib.books[0].hidden = true
+        lib.books[0].percent = 42
+        lib.books[1].finished = true
+        lib.books[1].percent = 17
+        assert save_library(mut lib)
+        assert std.sys.Fs.read_text(export)? == "{\"/a.txt\":100}"
+        let again = load_library()
+        assert index_volume(mut again, z, book, "", false) == 0
+        assert index_volume(mut again, a, book, "", false) == 1
+        assert again.books[0].hidden && first_visible(again) == a
+        assert shown_percent(again.books[1]) == 100 && again.books[1].percent == 17
+        assert index_volume(mut again, z, book, "", true) == 0
+        assert !again.books[0].hidden && first_visible(again) == z
+        assert save_library(mut again)
+        assert std.sys.Fs.read_text(export)? == "{\"/a.txt\":100,\"/z.txt\":42}"
+        again.books[0].hidden = true
+        again.books[1].hidden = true
+        assert first_visible(again).is_empty()
+        assert save_library(mut again)
+        assert std.sys.Fs.read_text(export)? == "{}"
+    }
+}
+
+test "shelf does not conflate image-only books with the same resource names" {
+    provide { std.sys.MemFs } {
+        let plate = Chapter { title: "", blocks: ["[Illustration]"], figures: [Figure { block: 0, path: "page.jpg" }] }
+        let book = Book { title: "Album", author: "", chapters: [move plate] }
+        let lib = Library {}
+        std.sys.write_text("/one.epub", "first comic")?
+        assert index_volume(mut lib, "/one.epub", book, "", true) == 0
+        lib.books[0].percent = 50
+        std.sys.Fs.rename("/one.epub", "/moved.epub")?
+        std.sys.write_text("/other.epub", "second comic")?
+        assert index_volume(mut lib, "/other.epub", book, "", false) == 1
+        assert index_volume(mut lib, "/moved.epub", book, "", false) == 0
+        assert lib.books[0].percent == 50 && lib.books[1].percent == 0
+    }
+}
+
+test "shelf progress export replaces a link without touching its target" {
+    let env = std.sys.EnvMap.from([("XDG_DATA_HOME", "/data")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env) } {
+        let path: str = "/data/bebookreader/progress.json"
+        std.sys.Fs.make_dir_all("/data/bebookreader")?
+        std.sys.write_text("/target", "untouched")?
+        std.sys.Fs.symlink("/target", path)?
+        let lib = Library {}
+        assert save_library(mut lib)
+        assert std.sys.Fs.stat(path)?.kind is .File
+        assert std.sys.Fs.read_text(path)? == "{}"
+        assert std.sys.Fs.read_text("/target")? == "untouched"
+    }
+}
+
+priv fn put_note(mut vol: Volume, at: Spot, label: str, note: str) {
+    let index = vol.marks.find_index { m => m.at == at && !m.note.is_empty() }
+    if index is .Some(i) {
+        if note.is_empty() {
+            let _ = vol.marks.try_remove(i)
+        } else {
+            vol.marks[i].label = label.clone()
+            vol.marks[i].note = note.clone()
+        }
+    } else if !note.is_empty() {
+        add_mark(mut vol, Mark { at, label: label.clone(), note: note.clone() })
+    }
+}

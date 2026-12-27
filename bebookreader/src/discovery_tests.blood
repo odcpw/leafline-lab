@@ -1,0 +1,195 @@
+namespace reader
+
+priv fn discovery_desk(move roots: Vec<str>) -> Desk {
+    let initial = Volume { path: "/reader.txt", title: "Current", author: "", at: Spot {}, percent: 7 }
+    let lib = Library { books: [move initial], catalogue: false, roots }
+    Desk { lib, book: Book { title: "Current", author: "", chapters: [] }, art: Jacket {}, here: Spot {} }
+}
+
+// Advance one scan or one polling round without sleeping or touching host files.
+priv fn discovery_round(mut d: Desk) -> u64 needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    let count: u64 = 0
+    let now: u64 = 1
+    for _ in 0..128 {
+        now = scan_due(d, now)
+        if now == 0 { return count }
+        let n = d.lib.books.len()
+        if discover_step(mut d, now) { count += 1 }
+        assert d.lib.books.len() <= n + 1
+        let next = scan_due(d, now)
+        if next == 0 || next >= now + DISCOVERY_POLL { return count }
+        assert next > now
+    }
+    assert false
+    count
+}
+
+test "discovery searches each visible file once with a per-root depth limit and never descends into links" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("/shelf/part/.private")?
+        std.sys.Fs.make_dir_all("/elsewhere/books")?
+        std.sys.Fs.make_dir_all("/.secret")?
+        std.sys.write_text("/shelf/part/猫.TXT", "One.")?
+        std.sys.write_text("/shelf/.hidden.txt", "Two.")?
+        std.sys.write_text("/shelf/part/.private/three.txt", "Three.")?
+        std.sys.write_text("/.secret/four.txt", "Four.")?
+        std.sys.write_text("/elsewhere/books/five.txt", "Five.")?
+        std.sys.Fs.symlink("/elsewhere", "/alias")?
+        std.sys.Fs.symlink("/elsewhere/books", "/shelf/nested")?
+        std.sys.Fs.symlink("/elsewhere/books/five.txt", "/shelf/link.txt")?
+        std.sys.write_text("/shelf/unsupported.pdf", "Other.")?
+        let deep = "/shelf${std.text.repeat("/x", 20)}"
+        std.sys.Fs.make_dir_all("$deep/too-deep")?
+        std.sys.write_text("$deep/six.txt", "Six.")?
+        std.sys.write_text("$deep/too-deep/seven.txt", "Seven.")?
+        let d = discovery_desk(["/shelf", "/shelf/./", "/shelf/part", "/alias", "/alias/books", "/.secret", "relative"])
+        assert discovery_round(mut d) == 2
+        assert scan_status(d) == "2 indexed · 0 unreadable"
+        assert d.dirty && d.lib.books.len() == 3
+        assert d.lib.books[0].path == "/reader.txt" && d.lib.books[0].percent == 7
+        assert d.lib.books[1].path == "/shelf/part/猫.TXT"
+        assert d.lib.books[2].path == "$deep/six.txt"
+        d.dirty = false
+        d.rescan = true
+        assert discovery_round(mut d) == 0
+        assert !d.dirty
+    }
+}
+
+test "catalogue uses an absolute data pointer or the download fallback and admits EPUB only" {
+    provide { SystemFonts } {
+        let env = std.sys.EnvMap.from([("HOME", "/user"), ("XDG_DATA_HOME", "/data")])?
+        provide { std.sys.MemFs, std.sys.Env.Fixed(move env) } {
+            let pointer = "/data/fannasarchive/library-root.txt"
+            std.sys.Fs.make_dir_all("/data/fannasarchive")?
+            std.sys.Fs.make_dir_all("/store/Author")?
+            std.sys.Fs.make_dir_all("/user/Downloads/fannasarchive")?
+            std.sys.write_text(pointer, "/store/\r\n")?
+            std.sys.write_text("/store/Author/ignore.txt", "Not a catalogue book.")?
+            let zipbook = zip.Archive.new()
+            zipbook.put("mimetype", "application/epub+zip", .Stored)?
+            zipbook.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path='OPS/package.opf'/></rootfiles></container>", .Stored)?
+            zipbook.put("OPS/package.opf", "<package><manifest><item id='a' href='a.html' media-type='text/html'/></manifest><spine><itemref idref='a'/></spine></package>", .Stored)?
+            zipbook.put("OPS/a.html", "<body><p>Hello.</p></body>", .Stored)?
+            std.sys.Fs.write("/store/Author/test.EpUb", zipbook.to_bytes())?
+            std.sys.Fs.write("/user/Downloads/fannasarchive/other.epub", zipbook.to_bytes())?
+            let d = discovery_desk([])
+            d.lib.catalogue = true
+            assert discovery_round(mut d) == 1
+            assert d.lib.books[1].path == "/store/Author/test.EpUb"
+            std.sys.write_text(pointer, "relative")?
+            assert discovery_round(mut d) == 1
+            assert d.lib.books[2].path == "/user/Downloads/fannasarchive/other.epub"
+            std.sys.write_text(pointer, "/")?
+            assert catalogue_root() == "/user/Downloads/fannasarchive"
+            d.lib.catalogue = false
+            d.rescan = true
+            assert discovery_round(mut d) == 0
+            assert scan_due(d, 3) == 0
+        }
+    }
+}
+
+test "watch coalesces changes, notices late folders and in-place repairs, and preserves moved history" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        let d = discovery_desk(["/downloads"])
+        assert discovery_round(mut d) == 0
+        std.sys.Fs.make_dir_all("/downloads")?
+        std.sys.Fs.write("/downloads/transfer.txt", [255])?
+        let due = scan_due(d, 1)
+        assert due > DISCOVERY_POLL
+        assert !discover_step(mut d, due - 1)
+        assert scan_due(d, due) == due
+        assert !discover_step(mut d, due)
+        assert scan_due(d, due) == due + DISCOVERY_SETTLE
+        std.sys.write_text("/downloads/two.txt", "Two.")?
+        assert discovery_round(mut d) == 1
+        assert scan_status(d) == "1 indexed · 1 unreadable"
+        assert discovery_round(mut d) == 0
+        let fd = std.sys.Fs.open("/downloads/transfer.txt", .ReadWrite)?
+        let repaired = try std.sys.Fs.write_all(fd, "Transfer complete.")
+        std.sys.Fs.close(move fd)?
+        assert repaired.is_ok()
+        assert discovery_round(mut d) == 1
+        assert scan_status(d) == "1 indexed · 0 unreadable"
+        d.lib.books[2].percent = 35
+        assert toggle_mark(mut d.lib.books[2], Spot {}, "A mark")
+        std.sys.Fs.rename("/downloads/transfer.txt", "/downloads/complete.txt")?
+        assert discovery_round(mut d) == 1
+        assert d.lib.books.len() == 3 && d.lib.books[2].path == "/downloads/complete.txt"
+        assert d.lib.books[2].percent == 35 && d.lib.books[2].marks[0].label == "A mark"
+        std.sys.Fs.remove_tree("/downloads")?
+        d.dirty = false
+        assert discovery_round(mut d) == 0
+        assert !d.dirty && d.lib.books.len() == 3
+    }
+}
+
+test "standalone legacy books backfill even with no watches, and a paused or cancelled scan cannot import stale entries" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.write_text("/reader.txt", "Title: First\n\nRead this.")?
+        let d = discovery_desk([])
+        assert discovery_round(mut d) == 1
+        assert !d.lib.books[0].digest.is_empty() && d.lib.books[0].stamp == file_stamp("/reader.txt")
+        assert scan_due(d, 1) == 0
+        d.lib.books[0].stamp = file_stamp("/reader.txt").strip_prefix("v2:")?
+        d.lib.books[0].title = "Unknown"
+        d.rescan = true
+        assert discovery_round(mut d) == 1
+        assert d.lib.books[0].title != "Unknown" && d.lib.books[0].percent == 7
+        std.sys.Fs.make_dir_all("/books")?
+        std.sys.write_text("/books/new.txt", "New.")?
+        d.lib.roots.push("/books")
+        d.rescan = true
+        assert !discover_step(mut d, 100)
+        assert scan_status(d) == "Scanning…"
+        d.panel = .ConfirmShelf
+        assert scan_due(d, 1) == 0
+        assert !discover_step(mut d, DISCOVERY_POLL)
+        d.panel = .Shelf
+        d.lib.roots.clear()
+        d.rescan = true
+        assert discovery_round(mut d) == 0
+        assert d.lib.books.len() == 1 && scan_due(d, 1) == 0
+    }
+}
+
+test "catalogue respects the XDG downloads folder and the HOME data pointer without shell expansion" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        assert downloads_folder().is_empty()
+        std.sys.Env.Test.set("HOME", "/user")
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/settings")
+        std.sys.Env.Test.set("XDG_DATA_HOME", "relative")
+        let config = "/settings/user-dirs.dirs"
+        std.sys.Fs.make_dir_all("/settings")?
+        std.sys.write_text(config, "# Downloads\nXDG_DOWNLOAD_DIR=\"$$HOME/Livres reçus\"\n")?
+        assert downloads_folder() == "/user/Livres reçus"
+        assert catalogue_root() == "/user/Livres reçus/fannasarchive"
+        std.sys.write_text(config, "XDG_DOWNLOAD_DIR=\"/external/ebooks\"")?
+        assert downloads_folder() == "/external/ebooks"
+        std.sys.write_text(config, "XDG_DOWNLOAD_DIR=\"$$other/relative\"")?
+        assert downloads_folder() == "/user/Downloads"
+        std.sys.Fs.make_dir_all("/user/.local/share/fannasarchive")?
+        std.sys.write_text("/user/.local/share/fannasarchive/library-root.txt", "/external/library\n")?
+        assert catalogue_root() == "/external/library"
+    }
+}
+
+test "discovery rejects a directory replaced by a symlink while the walk is paused" {
+    provide { SystemFonts, std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("/shelf")?
+        std.sys.Fs.make_dir_all("/external")?
+        std.sys.write_text("/shelf/one.txt", "First.")?
+        std.sys.write_text("/external/one.txt", "Other.")?
+        let d = discovery_desk(["/shelf"])
+        assert !discover_step(mut d, 1)
+        std.sys.Fs.rename("/shelf", "/away")?
+        std.sys.Fs.symlink("/external", "/shelf")?
+        assert discovery_round(mut d) == 0
+        assert !d.dirty && d.lib.books.len() == 1
+        std.sys.Fs.remove("/shelf")?
+        std.sys.Fs.rename("/away", "/shelf")?
+        assert discovery_round(mut d) == 1
+        assert d.lib.books[1].path == "/shelf/one.txt"
+    }
+}

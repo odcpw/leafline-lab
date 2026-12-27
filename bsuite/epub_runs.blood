@@ -1,0 +1,53 @@
+namespace reader
+
+// Copy an already-normalized XHTML span in one operation. C0 controls,
+// DEL and the UTF-8 lead bytes covering Unicode spaces, C1, bidi controls
+// and the BOM route to the full scalar normalizer. Single spaces between
+// adjacent runs are deferred until another visible character arrives.
+priv const PROSE_SPECIAL: std.bytes.ByteSet = std.bytes.ByteSet.ascii_ctrl_or([127, 194, 225, 226, 227, 239])
+
+priv fn append_prose(mut run: EpubRun, text: str) -> bool {
+    if text.is_empty() { return true }
+    if PROSE_SPECIAL.contains_any(text) || text.contains("  ") { return false }
+    let first: u64 = if text.starts_with(" ") { 1 } else { 0 }
+    let last = if text.ends_with(" ") { text.len() - 1 } else { text.len() }
+    if first >= last {
+        run.space = true
+        return true
+    }
+    if (first != 0 || run.space) && !run.text.is_empty() { run.text.push(" ") }
+    run.text.push(text[first..last])
+    run.space = last != text.len()
+    true
+}
+
+// Most runs have no entities. Jump straight to candidate ampersands,
+// preserving the named XHTML replacements and all XML fallback behavior.
+priv fn epub_run(t: xml.Token, buf: [u8]) -> str {
+    let raw = t.content(buf)
+    if t.kind is .Cdata { return std.text.from_utf8_lossy(raw) }
+    let cursor: u64 = 0
+    let start: u64 = 0
+    let out = ""
+    while cursor < raw.len() {
+        let i = std.bytes.find_byte(raw, cursor, raw.len(), '&')
+        if i == raw.len() {
+            if cursor == 0 { return std.text.from_utf8_lossy(raw) }
+            break
+        }
+        cursor = i + 1
+        let end = cursor
+        while end < raw.len() && end <= i + 10 && std.text.is_ascii_alnum(raw[end]) { end += 1 }
+        if end >= raw.len() || raw[end] != ';' { continue }
+        let named = epub_entity(std.text.from_utf8_lossy(raw[cursor..end]))
+        if !named.is_empty() {
+            out.push(xml.decode(raw[start..i]))
+            out.push(named)
+            start = end + 1
+            cursor = start
+        }
+    }
+    if start == 0 { return xml.decode(raw) }
+    out.push(xml.decode(raw[start..raw.len()]))
+    out
+}

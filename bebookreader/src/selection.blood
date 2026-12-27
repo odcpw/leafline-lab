@@ -1,0 +1,112 @@
+namespace reader
+
+/// Offsets are absolute within one paragraph, even for a reverse drag across
+/// several screen rows. An empty selection uses the current line for actions.
+@derive(Copy, Eq)
+priv struct Passage {
+    at: Spot = Spot {}, end: u64 = 0,
+    origin: u64 = 0, origin_end: u64 = 0,
+}
+
+priv fn select_word(mut d: Desk, i: u64, cell: u64, drag: bool) {
+    if i >= d.lines.len() || d.lines[i].figure.is_some() || !(d.panel is .Read) { return }
+    let line: view Line = d.lines[i]
+    if line.gap() { return }
+    let x: u64 = 0
+    let pos: u64 = 0
+    while pos < line.text.len() {
+        let next = line.text.next_grapheme(pos)
+        x += cells(line.text[pos..next])
+        if cell < x { break }
+        pos = next
+    }
+    let paragraph: view str = d.book.chapters[d.here.chapter].blocks[line.block]
+    let (first, end) = if pos < line.text.len() { word_range(paragraph, line.offset + pos, false) } else { (0u64, 0u64) }
+    if first == end { if !drag { d.selection = Passage {} }; return }
+    if drag {
+        if d.selection.end == 0 || d.selection.at.block != line.block { return }
+        d.selection.at.offset = std.num.min(first, d.selection.origin)
+        d.selection.end = std.num.max(end, d.selection.origin_end)
+    } else {
+        let at = Spot { chapter: d.here.chapter, block: line.block, offset: first }
+        d.selection = Passage { at, end, origin: first, origin_end: end }
+        for mark in d.lib.books[0].marks {
+            if mark.at.chapter == at.chapter && mark.at.block == at.block && mark.at.offset <= first && mark.end > first {
+                d.selection.at = mark.at
+                d.selection.end = mark.end
+                break
+            }
+        }
+    }
+    d.message = "Selected   ·   h  Highlight   a  Note   y  Copy   Esc  Clear"
+}
+
+priv fn drag_at(mut d: Desk, x: u64, y: u64) {
+    let l = d.layout
+    if y < l.y || x < l.x || y >= l.y + l.height || x >= l.x + l.width { return }
+    let i = d.row
+    let top = l.y
+    while i < d.lines.len() && top + d.lines[i].height <= y { top += d.lines[i].height; i += 1 }
+    if i >= d.lines.len() || x < l.x + d.lines[i].indent { return }
+    let cell = x - l.x - d.lines[i].indent
+    select_word(mut d, i, cell, true)
+}
+
+priv fn action_spot(d: Desk) -> Spot {
+    if d.selection.end > 0 { d.selection.at } else { d.here }
+}
+
+priv fn action_passage(d: Desk) -> Passage {
+    if d.selection.end > 0 { return d.selection }
+    let end = visible_end(d.lines, d.row, d.layout.height)
+    for i in d.row..end {
+        if d.lines[i].figure.is_some() || d.lines[i].gap() { continue }
+        let at = visible_at(d, i)
+        return Passage { at, end: at.offset + d.lines[i].text.len() }
+    }
+    Passage { at: d.here }
+}
+
+priv fn passage_text(d: Desk) -> str {
+    let p = action_passage(d)
+    let blocks: view Vec<str> = d.book.chapters[p.at.chapter].blocks
+    if p.at.block >= blocks.len() || p.end <= p.at.offset { return "" }
+    let s: view str = blocks[p.at.block]
+    if p.end > s.len() || !s.is_char_boundary(p.at.offset) || !s.is_char_boundary(p.end) { return "" }
+    s[p.at.offset..p.end].clone()
+}
+
+priv fn is_bookmark(m: Mark) -> bool { m.end == 0 && m.note.is_empty() }
+
+priv fn annotation(d: Desk, at: Spot) -> Option<u64> {
+    d.lib.books[0].marks.find_index { m => !is_bookmark(m) && m.at == at }
+}
+
+priv fn save_annotation(mut d: Desk, note: str) {
+    let p = action_passage(d)
+    let label = clip(passage_text(d), 240)
+    if label.trim().is_empty() { d.message = "Select a word or line"; return }
+    if annotation(d, p.at) is .Some(i) {
+        let _ = d.lib.books[0].marks.try_remove(i)
+    }
+    add_mark(mut d.lib.books[0], Mark { at: p.at, end: p.end, label: move label, note: note.clone() })
+    d.message = if note.is_empty() { "Highlight saved" } else { "Note saved" }
+    d.selection = Passage {}
+    d.dirty = true
+}
+
+priv fn highlight(mut d: Desk) {
+    let p = action_passage(d)
+    if annotation(d, p.at).is_some() { d.message = "Already highlighted · a edits the note"; return }
+    save_annotation(mut d, "")
+}
+
+priv fn clear_annotation(mut d: Desk) {
+    let at = action_passage(d).at
+    if annotation(d, at) is .Some(i) {
+        let _ = d.lib.books[0].marks.try_remove(i)
+        d.message = "Highlight removed"
+        d.selection = Passage {}
+        d.dirty = true
+    }
+}

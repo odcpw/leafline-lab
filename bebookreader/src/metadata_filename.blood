@@ -1,0 +1,107 @@
+namespace reader
+
+// Version tags use Unicode decimal digits (Nd), not arbitrary numeric scalars
+// such as fractions or superscripts. Each digit set is ten consecutive scalars.
+priv const BOOK_DIGIT_ZEROS: [u32; 77] = [
+    0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6,
+    0xc66, 0xce6, 0xd66, 0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0,
+    0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90, 0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620,
+    0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10, 0x104a0, 0x10d30, 0x10d40,
+    0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0, 0x11650, 0x116c0, 0x116d0,
+    0x116da, 0x11730, 0x118e0, 0x11950, 0x11bf0, 0x11c50, 0x11d50, 0x11da0, 0x11de0, 0x11f50,
+    0x16130, 0x16a60, 0x16ac0, 0x16b50, 0x16d70, 0x1ccf0, 0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec,
+    0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e5f1, 0x1e950, 0x1fbf0,
+]
+
+priv fn book_version_digit(c: u32) -> bool {
+    for zero in BOOK_DIGIT_ZEROS {
+        if c < zero { return false }
+        if c < zero + 10 { return true }
+    }
+    false
+}
+
+priv fn book_format_tag(tag: str) -> bool {
+    match tag.ascii_lower_str() {
+        "pg" | "project gutenberg" | "epub" | "txt" | "retail" => return true,
+        _ => (),
+    }
+    if !tag.starts_with("v") && !tag.starts_with("V") { return false }
+    let digit = false
+    for c in tag[1..].chars() {
+        if c == '.' && digit { digit = false }
+        else if book_version_digit(c) { digit = true }
+        else { return false }
+    }
+    digit
+}
+
+// Strip only a contiguous suffix of known edition tags. A parenthetical that
+// belongs to the work (or a malformed version) must survive the fallback.
+priv fn book_without_tags(name: str) -> str {
+    let end = name.len()
+    while end > 0 && (name.byte(end - 1) == ']' || name.byte(end - 1) == ')') {
+        let start = end - 1
+        while start > 0 && name.byte(start - 1) != '[' && name.byte(start - 1) != '(' { start -= 1 }
+        if start == 0 || !book_format_tag(name[start..end - 1]) { break }
+        end = name[0..start - 1].trim_end_view().len()
+    }
+    name[0..end].trim()
+}
+
+// Match path components rather than a string suffix (notfirc/inbox), without
+// resolving a parent traversal that might cross a symbolic link.
+priv fn book_firc_inbox(path: str) -> bool {
+    let parent = std.path.parent(path) ?? ""
+    let firc = false
+    let inbox = false
+    for part in parent.split("/") {
+        if part.is_empty() || part == "." { continue }
+        inbox = firc && part == "inbox"
+        firc = part == "firc"
+    }
+    inbox
+}
+
+priv fn book_filename_stem(path: str) -> str {
+    let leaf = std.path.file_name(path) ?? ""
+    let stem = std.path.with_extension(leaf, "") ?? ""
+    let name = book_plain(stem.replace("_", " "))
+    if (try name.split_once("-")) is .Ok(pair) {
+        let id: Option<u32> = try std.num.parse_u32(pair.before)
+        if id.is_some() && !pair.after.starts_with(" ")
+            && (book_firc_inbox(path) || (pair.before.len() >= 6 && pair.after.contains(" - "))) {
+            return book_without_tags(pair.after)
+        }
+    }
+    book_without_tags(name)
+}
+
+priv fn book_filename(path: str, mut title: str, mut author: str) {
+    if !title.is_empty() && !author.is_empty() { return }
+    let name = book_filename_stem(path)
+    for sep in [" - ", " – ", " — "] {
+        let .Ok(pair) = try name.split_once(sep) else { continue }
+        let left = pair.before.trim()
+        let right = pair.after.trim()
+        let left_is_name = book_name_like(left)
+        let right_is_name = book_name_like(right)
+        if metadata_key(left) == metadata_key(title) || metadata_key(right) == metadata_key(author)
+            || (!left_is_name && right_is_name) {
+            if right_is_name && !left.is_empty() {
+                metadata_fill(mut title, mut author, left, right)
+                return
+            }
+        } else if left_is_name && !right.is_empty() {
+            metadata_fill(mut title, mut author, right, left)
+            return
+        }
+    }
+    if (try name.rsplit_once(" by ")) is .Ok(pair) {
+        if book_name_like(pair.after) {
+            metadata_fill(mut title, mut author, pair.before, pair.after)
+            return
+        }
+    }
+    if title.is_empty() { title = if name.is_empty() { "Untitled book" } else { name } }
+}

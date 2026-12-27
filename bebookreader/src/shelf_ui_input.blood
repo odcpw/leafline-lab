@@ -1,0 +1,124 @@
+namespace reader
+
+priv fn shelf_erase(mut text: str) {
+    if !text.is_empty() { text = text[0..text.prev_grapheme(text.len())].clone() }
+}
+
+priv fn shelf_printable(key: u32, mods: u8) -> bool {
+    mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 && key >= 32 && (key < 127 || key >= 160)
+        && (key < 55296 || key > 63743) && key <= 0x10ffff
+}
+
+priv fn shelf_navigate(mut d: Desk, key: u32) {
+    let area = shelf_area(d)
+    let n = d.options.len()
+    if key == terminal.KEY_HOME || key == 'g' { d.selected = 0 }
+    else if key == terminal.KEY_END || key == 'G' { shelf_step(mut d.selected, n, true, n) }
+    else if key == terminal.KEY_DOWN || key == 'j' { shelf_step(mut d.selected, n, true, area.cols) }
+    else if key == terminal.KEY_UP || key == 'k' { shelf_step(mut d.selected, n, false, area.cols) }
+    else if key == terminal.KEY_PAGE_DOWN || key == terminal.KEY_PAGE_UP {
+        shelf_step(mut d.selected, n, key == terminal.KEY_PAGE_DOWN, area.count)
+    } else if area.cols > 1 && (key == terminal.KEY_LEFT || key == terminal.KEY_RIGHT) {
+        shelf_step(mut d.selected, n, key == terminal.KEY_RIGHT, 1)
+    }
+}
+
+priv fn shelf_shortcut(mut d: Desk, code: u32, mods: u8) needs { std.sys.Fs, std.sys.Env } {
+    if code == 'q' { d.quit = true }
+    else if code == ',' { shelf_visit(mut d, .Settings) }
+    else if code == 's' { shelf_visit(mut d, .FindAll) }
+    else if code == '?' || code == terminal.KEY_F1 { shelf_visit(mut d, .Keys) }
+    else if code == '/' {
+        if d.panel is .Details { d.shelf.detail_filter = true } else { d.panel = .Filter }
+    } else if d.panel is .Details { shelf_navigate(mut d, code) }
+    else if code == 'o' { shelf_visit(mut d, .Files) }
+    else if code == 'v' { shelf_toggle(mut d) }
+    else if code == 'r' { d.rescan = true }
+    else if code == 'i' {
+        let ids = shelf_targets(d)
+        if !ids.is_empty() { inspect_shelf(mut d, ids[0]) }
+    } else if code == ' ' {
+        let row = d.selected
+        shelf_choose(mut d, row, terminal.MOD_CTRL, false)
+    } else if code == terminal.KEY_DELETE {
+        let ids = shelf_targets(d)
+        confirm_shelf(mut d, move ids, true)
+    } else if code == terminal.KEY_TAB {
+        let step: u64 = if mods & terminal.MOD_SHIFT != 0 { 4 } else { 1 }
+        let index = (d.shelf.collection + step) % 5
+        change_collection(mut d, index)
+    } else { shelf_navigate(mut d, code) }
+}
+
+pub fn shelf_input(mut d: Desk, code: u32, mods: u8) -> bool needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    if !shelf_panel(d.panel) { return false }
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    if ctrl && (code == 'q' || code == 'c') { return false }
+    d.last_click = 0
+    d.message.clear()
+    if over_shelf(d.panel) { shelf_menu_key(mut d, code, mods); return true }
+    let palette = ctrl && (code == 'k' || code == 'K')
+    if palette || (code == terminal.KEY_F1 + 9 && mods & terminal.MOD_SHIFT != 0) {
+        shelf_actions(mut d, palette, true, .None)
+        return true
+    }
+    if ctrl && code == 't' { return false }
+    let filtering = d.panel is .Filter || (d.panel is .Details && d.shelf.detail_filter)
+    if code == terminal.KEY_ESCAPE {
+        if filtering {
+            if d.panel is .Filter { d.panel = .Shelf } else { d.shelf.detail_filter = false }
+            d.edit.clear()
+            d.selected = 0
+            refresh_shelf(mut d)
+        } else if !return_shelf(mut d) {
+            d.panel = .Read
+            d.shelf = ShelfView {}
+            d.options.clear()
+        }
+    } else if code == terminal.KEY_ENTER {
+        if shelf_selected(d) is .Some(id) { open_shelf_book(mut d, id) }
+    } else if filtering && (code == terminal.KEY_BACKSPACE || (ctrl && code == 'u') || shelf_printable(code, mods)) {
+        if code == terminal.KEY_BACKSPACE { shelf_erase(mut d.edit) }
+        else if ctrl { d.edit.clear() }
+        else if d.edit.len() < 2048 { d.edit.push_scalar(code) }
+        d.selected = 0
+        refresh_shelf(mut d)
+    } else if !ctrl { shelf_shortcut(mut d, code, mods) }
+    return true
+}
+
+pub fn shelf_mouse(mut d: Desk, zones: Vec<Zone>, x: u64, y: u64, mods: u8, right: bool, now: u64)
+    needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    if !shelf_panel(d.panel) { return }
+    d.message.clear()
+    let last = d.last_click
+    d.last_click = 0
+    if over_shelf(d.panel) {
+        let rect = shelf_menu_area(d)
+        if !right && x >= rect.x && x < rect.x + rect.w && y > rect.y && y + 1 < rect.y + rect.h {
+            d.shelf.menu.cursor = rect.first + y - rect.y - 1
+            activate_shelf_menu(mut d)
+        } else { dismiss_shelf_menu(mut d) }
+        return
+    }
+    for z in zones {
+        if x < z.x || x >= z.x + z.w || y < z.y || y >= z.y + z.h { continue }
+        if z.tap is .Shortcut(key) && !right {
+            if key == terminal.KEY_ESCAPE { let _ = shelf_input(mut d, key, 0) }
+            else { shelf_shortcut(mut d, key, 0) }
+            return
+        }
+        if z.tap is .Item(i) && i < d.options.len() {
+            shelf_choose(mut d, i, mods, right)
+            if right { shelf_actions(mut d, false, true, .Some((x, y))) }
+            else if mods == 0 {
+                if last != 0 && now >= last && now - last < 440000000 && d.last_index == i {
+                    let id = d.options[i].id
+                    open_shelf_book(mut d, id)
+                } else { d.last_click = now; d.last_index = i }
+            }
+            return
+        }
+    }
+    if right { shelf_actions(mut d, false, false, .Some((x, y))) }
+}

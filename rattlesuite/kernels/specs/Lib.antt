@@ -1,0 +1,10 @@
+
+from Prim.Native.Nat use suc, ℕ
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+-- Empty returns length; each leading non-match contributes exactly one.
+abbrev pub first : List ℕ → ℕ → ℕ
+first [] _ = 0
+first (x ∷ xs) n = cond (eqb n x) 0 (suc (first xs n))

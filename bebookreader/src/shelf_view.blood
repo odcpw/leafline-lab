@@ -1,0 +1,206 @@
+namespace reader
+
+// Discovery appends to books, and updates a moved book in place. Opening a
+// book (the only reorder) starts a new Desk. Keep those indices, not screen
+// rows or paths, through filtering, refreshes and destructive confirmations.
+priv struct ShelfView {
+    collection: u64 = 0,
+    chosen: Set<u64> = Set.new<u64>(),
+    anchor: Option<u64> = .None,
+    query: str = "",
+    away: bool = false,
+    previous: Option<u64> = .None,
+    back: Panel = .Shelf,
+    detail: u64 = 0,
+    detail_filter: bool = false,
+    menu: ShelfMenu = ShelfMenu {},
+}
+
+pub fn shelf_panel(panel: Panel) -> bool {
+    panel is .Shelf | .Filter | .Details | .ShelfActions | .ConfirmShelf
+}
+
+priv fn over_shelf(panel: Panel) -> bool { panel is .ShelfActions | .ConfirmShelf }
+
+priv fn shelf_base(d: Desk) -> Panel {
+    if over_shelf(d.panel) { d.shelf.menu.base } else { d.panel }
+}
+
+priv fn collection_name(index: u64) -> str {
+    match index {
+        1 => "Continue", 2 => "Recently added", 3 => "Unread", 4 => "Finished", _ => "All books",
+    }
+}
+
+priv fn in_collection(index: u64, pct: u64) -> bool {
+    match index { 1 => pct > 0 && pct < 100, 3 => pct == 0, 4 => pct == 100, _ => true }
+}
+
+priv fn shelf_selected(d: Desk) -> Option<u64> {
+    if d.selected < d.options.len() { .Some(d.options[d.selected].id) } else { .None }
+}
+
+priv fn shelf_author(v: Volume) -> str {
+    if v.author.is_empty() { "Unknown author" } else { v.author.clone() }
+}
+
+priv fn shelf_matches(term: str, label: str, hint: str) -> bool {
+    term.is_empty() || std.text.lower(label).contains(term) || std.text.lower(hint).contains(term)
+}
+
+priv fn shelf_details(mut d: Desk) {
+    let id = d.shelf.detail
+    let term = std.text.lower(d.edit)
+    d.options.clear()
+    if id >= d.lib.books.len() || d.lib.books[id].hidden { d.selected = 0; return }
+    let v: view Volume = d.lib.books[id]
+    let by = if v.author.is_empty() { "Unknown" } else { v.author.clone() }
+    for (hint, label) in [("Title", v.title.clone()), ("Author", move by), ("Progress", "${shown_percent(v)}%"), ("Location", v.path.clone())] {
+        if shelf_matches(term, label, hint) {
+            d.options.push(Choice { id, label: label.clone(), hint: hint.clone(), path: v.path.clone() })
+        }
+    }
+    if d.selected >= d.options.len() { d.selected = 0 }
+}
+
+priv fn rebuild_shelf(mut d: Desk, keep: Option<u64>) {
+    let term = std.text.lower(d.edit)
+    let collection = d.shelf.collection
+    let retained = Set.new<u64>()
+    let rows: Vec<Choice> = []
+    for id in 0..d.lib.books.len() {
+        let v: view Volume = d.lib.books[id]
+        let pct = shown_percent(v)
+        if v.hidden || !in_collection(collection, pct) { continue }
+        let hint = "$pct%  ·  ${shelf_author(v)}"
+        if !shelf_matches(term, v.title, hint) { continue }
+        if d.shelf.chosen.contains(id) { let _ = retained.insert(id) }
+        rows.push(Choice { id, path: v.path.clone(), label: v.title.clone(), hint: move hint })
+    }
+    if collection == 2 {
+        rows.sort_by { a, b =>
+            let left = d.lib.books[a.id].added
+            let right = d.lib.books[b.id].added
+            if left == right { std.Ord.cmp(a.id, b.id) } else { std.Ord.cmp(right, left) }
+        }
+    }
+    d.shelf.chosen = move retained
+    d.shelf.query = d.edit.clone()
+    d.selected = 0
+    if keep is .Some(id) { d.selected = rows.find_index { row => row.id == id } ?? 0 }
+    d.options = move rows
+}
+
+pub fn refresh_shelf(mut d: Desk) {
+    if !shelf_panel(d.panel) { return }
+    d.last_click = 0
+    if shelf_base(d) is .Details { shelf_details(mut d); return }
+    let keep = shelf_selected(d)
+    if d.shelf.query != d.edit {
+        d.shelf.chosen.clear()
+        d.shelf.anchor = .None
+        keep = .None
+    }
+    rebuild_shelf(mut d, keep)
+}
+
+pub fn init_shelf(mut d: Desk) {
+    d.panel = .Shelf
+    d.shelf = ShelfView {}
+    d.edit.clear()
+    d.options.clear()
+    refresh_shelf(mut d)
+}
+
+// Settings, help, library search, the browser and book details all use the
+// shared options buffer. Remember just enough to recreate this same view.
+priv fn suspend_shelf(mut d: Desk) {
+    if d.shelf.away { return }
+    d.shelf.previous = shelf_selected(d)
+    d.shelf.back = d.panel
+    d.shelf.away = true
+}
+
+pub fn return_shelf(mut d: Desk) -> bool {
+    if !d.shelf.away { return false }
+    d.shelf.away = false
+    d.panel = d.shelf.back
+    d.edit = d.shelf.query.clone()
+    d.last_click = 0
+    let keep = d.shelf.previous
+    rebuild_shelf(mut d, keep)
+    true
+}
+
+priv fn inspect_shelf(mut d: Desk, id: u64) {
+    suspend_shelf(mut d)
+    d.shelf.detail = id
+    d.shelf.detail_filter = false
+    d.panel = .Details
+    d.selected = 0
+    d.edit.clear()
+    shelf_details(mut d)
+}
+
+priv fn change_collection(mut d: Desk, index: u64) {
+    d.shelf.collection = index
+    d.shelf.chosen.clear()
+    d.shelf.anchor = .None
+    refresh_shelf(mut d)
+}
+
+priv fn shelf_targets(d: Desk) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    if d.shelf.chosen.is_empty() || d.panel is .Details {
+        if shelf_selected(d) is .Some(id) { ids.push(id) }
+    } else {
+        for row in d.options { if d.shelf.chosen.contains(row.id) { ids.push(row.id) } }
+    }
+    ids
+}
+
+priv fn shelf_choose(mut d: Desk, row: u64, mods: u8, right: bool) {
+    if row >= d.options.len() { return }
+    d.selected = row
+    if d.panel is .Details { return }
+    let id = d.options[row].id
+    if right && d.shelf.chosen.contains(id) { return }
+    let toggle = !right && mods & terminal.MOD_CTRL != 0
+    if !right && mods & terminal.MOD_SHIFT != 0 && d.shelf.anchor is .Some(key) {
+        let from = d.options.find_index { item => item.id == key }
+        if from is .Some(first) {
+            if !toggle { d.shelf.chosen.clear() }
+            for i in std.num.min(first, row)..=std.num.max(first, row) {
+                let _ = d.shelf.chosen.insert(d.options[i].id)
+            }
+            return
+        }
+    }
+    if toggle {
+        if !d.shelf.chosen.remove(id) { let _ = d.shelf.chosen.insert(id) }
+    } else { d.shelf.chosen.clear() }
+    d.shelf.anchor = .Some(id)
+}
+
+priv fn open_shelf_book(mut d: Desk, id: u64) needs { SystemFonts, std.sys.Fs, std.sys.Env } {
+    if id >= d.lib.books.len() || d.lib.books[id].hidden {
+        d.message = "Book no longer on shelf"
+        return
+    }
+    let path = d.lib.books[id].path.clone()
+    let stat = try std.sys.Fs.stat(path)
+    if stat is .Ok(info) && info.kind is .File { switch_book(mut d, path) }
+    else { d.message = "Book unavailable · $path" }
+}
+
+priv fn shelf_step(mut cursor: u64, count: u64, down: bool, distance: u64) {
+    if count == 0 { cursor = 0 }
+    else if down { cursor = std.num.min(cursor + distance, count - 1) }
+    else { cursor -= std.num.min(cursor, distance) }
+}
+
+pub fn shelf_scroll(mut d: Desk, down: bool) {
+    d.last_click = 0
+    if over_shelf(d.panel) { shelf_menu_step(mut d.shelf.menu, down, 1) }
+    else { shelf_step(mut d.selected, d.options.len(), down, 3) }
+}
