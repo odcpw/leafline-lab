@@ -62,7 +62,7 @@ fast_side_pending: .zero 4
     mov dword ptr [rip+.Lready],1
     cmp dword ptr [rip+.Lrender],0
     je .Lworker_done
-    call next_wake_art
+    call tty_wake_worker
 .Lworker_done:
     pop rbx
     xor eax,eax

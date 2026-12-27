@@ -824,6 +824,9 @@ downloads_dir:
     mov rdi, [rip+.Lqueue]
     mov rsi, rax
     call g_async_queue_push@PLT
+    /* One outstanding packet only. Wake the UI to return its permit
+     * without waiting for the ordinary 40 ms housekeeping timeout. */
+    call tty_wake_worker
     jmp .Lfile_next
 .Lfile_failed:
     /* Retain only failures still present in this pass. A new stamp retries. */

@@ -88,9 +88,9 @@ tty_storage paste_buf, 65536
  * full eventfd means there's already a readable wakeup. */
 /* Share the signal-safe nonblocking eventfd and its close interlock.
  * The ready flag owns the event; writes are just hints, safely coalesced. */
-.globl next_wake_art
-.hidden next_wake_art
-next_wake_art:
+.globl tty_wake_worker
+.hidden tty_wake_worker
+tty_wake_worker:
     lock inc dword ptr [rip+.Linflight]
     jmp .Lwake
 .Lsignal:
@@ -429,7 +429,15 @@ tty_next:
     lea rsi, [rip+.Ldiscard]
     mov edx, 8
     call read@PLT
-    jmp .Lcheck
+    /* An eventfd write also announces a scanner packet. Always give
+     * signals and bytes already waiting on the terminal priority. */
+    mov eax, [rip+.Lterminate]
+    or eax, [rip+.Lresize]
+    jnz .Lcheck
+    cmp word ptr [rip+.Lpollfds+6], 0
+    jne .Lread
+    mov eax, 0x120000
+    jmp .Lreturn
 .Lread:
     test word ptr [rip+.Lpollfds+6], 1
     jz .Lquit                         /* HUP/ERR/NVAL without data */
