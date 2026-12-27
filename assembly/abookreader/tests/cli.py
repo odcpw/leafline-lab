@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 
-app = Path(sys.argv[1] if len(sys.argv) > 1 else 'bin/next').resolve()
+app = Path(sys.argv[1] if len(sys.argv) > 1 else 'bin/full').resolve()
 with tempfile.TemporaryDirectory(prefix='aebookreader-cli-') as tmp:
     home = Path(tmp)
     env = dict(HOME=tmp, XDG_DATA_HOME=tmp+'/data', XDG_CACHE_HOME=tmp+'/cache',

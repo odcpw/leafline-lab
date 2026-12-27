@@ -439,6 +439,14 @@ tile:
     call .Lfit
     test eax,eax
     jz .Lfailure
+    cmp r13d,ID_SIDE
+    jne .Lencode_size
+    mov rdi,r12
+    call fast_side_png@PLT
+    test rax,rax
+    jnz .Lencoded
+    mov rdi,r12
+.Lencode_size:
     mov esi,256
     mov edx,384
     cmp r13d,ID_VIEW
@@ -448,11 +456,13 @@ tile:
     cmp eax,0xffff
     ja .Lencode
 .Llarge:
-    mov esi,1800
-    mov edx,1800
+    mov rdi,r12
+    call fullsize_png@PLT
+    jmp .Lencoded
 .Lencode:
     mov rdi,r12
     call art_png@PLT
+.Lencoded:
     test rax,rax
     jz .Lfailure
     mov [rsp+R_PNG],rax

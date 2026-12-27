@@ -86,6 +86,13 @@ tty_storage paste_buf, 65536
 .text
 /* Don't call libc or touch errno in signal context. Coalesce resizes; a
  * full eventfd means there's already a readable wakeup. */
+/* Share the signal-safe nonblocking eventfd and its close interlock.
+ * The ready flag owns the event; writes are just hints, safely coalesced. */
+.globl next_wake_art
+.hidden next_wake_art
+next_wake_art:
+    lock inc dword ptr [rip+.Linflight]
+    jmp .Lwake
 .Lsignal:
     lock inc dword ptr [rip+.Linflight]
     cmp edi, WINCH
@@ -312,6 +319,21 @@ tty_size:
 /* r12 = absolute caller deadline in monotonic microseconds. The escape
  * deadline is independent: tty_next(0) never has to sleep to resolve ESC.
  * Always permit one nonblocking refill even at an expired caller deadline. */
+.globl fast_tty_drained
+.hidden fast_tty_drained
+.type fast_tty_drained,@function
+fast_tty_drained:
+    mov eax,[rip+.Lhead]
+    sub eax,[rip+.Ltail]
+    or eax,[rip+.Lstate]
+    or eax,[rip+.Lutf_n]
+    or eax,[rip+.Lterminate]
+    or eax,[rip+.Lresize]
+    sete al
+    movzx eax,al
+    ret
+.size fast_tty_drained,.-fast_tty_drained
+
 .globl tty_next
 .type tty_next,@function
 tty_next:
@@ -348,6 +370,15 @@ tty_next:
     jz .Lcheck
     jmp .Lreturn
 .Lwait:
+    /* Only after consuming available keys. Neither modify the state of
+     * a split sequence nor identify an early wake as an idle timeout. */
+    cmp dword ptr [rip+next_art_ready],0
+    je .Lwait_normal
+    cmp dword ptr [rip+next_art_requested],0
+    je .Lwait_normal
+    mov eax,0x120000
+    jmp .Lreturn
+.Lwait_normal:
     call g_get_monotonic_time@PLT
     mov r13, r12
     mov ecx, [rip+.Lstate]

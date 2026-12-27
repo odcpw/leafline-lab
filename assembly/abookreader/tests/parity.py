@@ -163,7 +163,7 @@ def exercise(exe, root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", nargs="?", type=Path, default=ROOT / "bin/next")
+    parser.add_argument("binary", nargs="?", type=Path, default=ROOT / "bin/full")
     binary = parser.parse_args().binary.resolve()
     with tempfile.TemporaryDirectory(prefix="be-shelf-", dir="/tmp") as directory:
         exercise(binary, Path(directory).resolve())

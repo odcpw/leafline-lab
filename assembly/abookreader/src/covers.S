@@ -83,8 +83,10 @@ proc fast_thumb_start
     setg al
     and eax,[rip+native]
     mov [rip+.Lrender],eax
-    /* Also defer the rail if a resize makes it visible before completion. */
-    mov dword ptr [rip+fast_side_pending],1
+    /* Defer only a rail the worker is actually rendering. A cache-only
+     * worker never wakes the terminal. If a resize exposes the rail,
+     * paint it in that frame rather than waiting for another key. */
+    mov [rip+fast_side_pending],eax
     sub rsp,8
     lea rdi,[rip+.Lname]
     lea rsi,[rip+.Lcompute]
@@ -138,6 +140,7 @@ proc fast_thumb_poll
     cmp dword ptr [rip+rail],0
     setg al
     and eax,[rip+native]
+    and eax,[rip+.Lrender]
     pop rbx
     ret
 

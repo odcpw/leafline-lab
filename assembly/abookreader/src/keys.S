@@ -320,6 +320,8 @@ dialog .Lnotes,NOTES
     je .Lexit
     cmp dword ptr [rip+panel],PATHBOX
     je .Lexit
+    cmp dword ptr [rip+panel],FIND
+    sete byte ptr [rip+fast_edited]
     pop rbx
     jmp refresh_options
 .Lkeys:

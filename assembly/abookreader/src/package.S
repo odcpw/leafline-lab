@@ -158,7 +158,23 @@ frame pkg_new
 /* Check the already-open file too. O_NONBLOCK prevents blocking on a FIFO
  * substituted between the initial stat and open. stat.st_mode=24, size=48. */
 .globl book_open
-frame book_open, 144
+.type book_open,@function
+book_open:
+    xor esi,esi                     /* sequential for scans & shelf search */
+    jmp .Lwith_policy
+.globl fast_open
+.hidden fast_open
+.type fast_open,@function
+fast_open:
+    mov esi,1
+.Lwith_policy:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp,144
+    mov r15d,esi
     test rdi, rdi
     jz .Lopen_bad
     mov rbx, rdi
@@ -229,6 +245,7 @@ frame book_open, 144
     cmp rax, 65536
     ja .Lopen_free
     mov rdi, rbx
+    mov esi, r15d
     call pkg_epub
     test eax, eax
     jz .Lopen_free
@@ -340,44 +357,16 @@ frame zip_bytes, 64
     mov rdi, rbx
     mov rsi, [rsp+16]
     xor edx, edx
-    call zip_fopen_index@PLT
-    test rax, rax
+    /* Both backends verify the exact length and CRC before transfer.
+     * ASuite reads the same length from its immutable directory. */
+    mov rcx,[rsp+24]
+    call reader_zip_take
+    test rax,rax
     jz .Lzip_bad
-    mov rbx, rax
-    mov r12, [rsp+24]
-    lea rdi, [r12+1]
-    call g_malloc@PLT
-    mov r13, rax
-    xor r14d, r14d
-.Lzip_more:
-    mov rdi, rbx
-    lea rsi, [r13+r14]
-    lea rdx, [r12+1]                /* read through EOF to verify CRC */
-    sub rdx, r14
-    call zip_fread@PLT
-    test rax, rax
-    js .Lzip_err
-    jz .Lzip_finish
-    add r14, rax
-    cmp r14, r12
-    jbe .Lzip_more
-.Lzip_err:
-    mov r14, -1
-.Lzip_finish:
-    mov rdi, rbx
-    call zip_fclose@PLT
-    test eax, eax
-    jnz .Lzip_free
-    cmp r14, r12
-    jne .Lzip_free
-    mov byte ptr [r13+r12], 0
-    mov rdi, r13
-    mov rsi, r12
+    mov rdi,rax
+    mov rsi,[rsp+24]
     call g_bytes_new_take@PLT
     jmp .Lzip_done
-.Lzip_free:
-    mov rdi, r13
-    call g_free@PLT
 .Lzip_bad:
     xor eax, eax
 .Lzip_done:
@@ -567,7 +556,10 @@ frame zip_resolve
 .equ PKG_STYLES,164
 .equ PKG_ANCHORS,168
 .equ PKG_EMBEDDED,172
-.equ PKG_SIZE,176
+.equ PKG_PARALLEL,176
+.equ PKG_CACHED,180
+.equ PKG_CACHE,192
+.equ PKG_SIZE,PKG_CACHE+32*32
 
 .equ I_PATH,0
 .equ I_KIND,8                    /* 0 unsupported, 1 text, 2 image */
@@ -792,32 +784,61 @@ frame pkg_valid, 16
     call g_utf8_validate@PLT
     test eax, eax
     jz 3f
-    mov rdi, rbx
-    mov rsi, [rsp]
-    lea rdx, [rip+.Lentity]
-    mov ecx, 8
-    call memmem@PLT
-    test rax, rax
-    jnz 3f
-    mov rdi, rbx
-    mov rsi, [rsp]
-    lea rdx, [rip+.Lattlist]
-    mov ecx, 9
-    call memmem@PLT
-    test rax, rax
-    jnz 3f
-    mov rdx, [rsp]
-    add rdx, rbx
-    xor ecx, ecx
-1:  cmp rbx, rdx
-    jae 2f
-    mov al, [rbx]
-    inc rbx
-    cmp al, '<'
-    jne 1b
+    /* Count markup and inspect both declaration prefixes in one pass.
+     * No overread at the end of the bounded span. Return the count in ecx. */
+    mov rdx,[rsp]
+    add rdx,rbx
+    mov r9,[rip+.Lentity]
+    mov r10,[rip+.Lattlist]
+    xor ecx,ecx
+    mov eax,0x3c3c3c3c
+    movd xmm1,eax
+    pshufd xmm1,xmm1,0
+.Ldensity:
+    lea r8,[rbx+16]
+    cmp r8,rdx
+    ja .Ldensity_tail
+    movdqu xmm0,[rbx]
+    pcmpeqb xmm0,xmm1
+    pmovmskb eax,xmm0
+    test eax,eax
+    jnz .Ldensity_mask
+.Ldensity_next:
+    mov rbx,r8
+    jmp .Ldensity
+.Ldensity_mask:
+    bsf edi,eax
+    add rdi,rbx
+    lea esi,[rax-1]
+    and eax,esi
+.Ldensity_check:
     inc ecx
-    cmp ecx, 250000
-    jbe 1b
+    cmp ecx,250000
+    ja 3f
+    lea rsi,[rdi+8]
+    cmp rsi,rdx
+    ja .Ldensity_continue
+    cmp [rdi],r9
+    je 3f
+    cmp [rdi],r10
+    jne .Ldensity_continue
+    cmp rsi,rdx
+    je .Ldensity_continue
+    cmp byte ptr [rsi],'T'
+    je 3f
+.Ldensity_continue:
+    test eax,eax
+    jnz .Ldensity_mask
+    jmp .Ldensity_next
+.Ldensity_tail:
+    cmp rbx,rdx
+    jae 2f
+    lea r8,[rbx+1]
+    cmp byte ptr [rbx],'<'
+    jne .Ldensity_next
+    xor eax,eax
+    mov rdi,rbx
+    jmp .Ldensity_check
 3:  xor eax, eax
     jmp 4f
 2:  mov eax, 1
@@ -826,6 +847,17 @@ frame pkg_valid, 16
 /* (context, member) -> owned validated UTF-8 bytes, debited once. */
 frame pkg_text
     mov rbx, rdi
+    mov ecx,[rbx+PKG_CACHED]
+    test ecx,ecx
+    jz .Ltext_miss
+    lea rdx,[rbx+PKG_CACHE]
+.Ltext_check:
+    cmp rsi,[rdx]
+    je .Ltext_hit
+    add rdx,32
+    dec ecx
+    jnz .Ltext_check
+.Ltext_miss:
     mov rdi, [rdi+PKG_BOOK]
     mov rdi, [rdi+B_ZIP]
     call zip_bytes@PLT
@@ -841,10 +873,28 @@ frame pkg_text
     call pkg_valid
     test eax, eax
     jnz 2f
+    jmp 1f
+.Ltext_hit:
+    mov r13,rdx
+    mov r12,[rdx+8]
+    mov qword ptr [rdx],0
+    mov qword ptr [rdx+8],0
+    mov rdi,r12
+    call g_bytes_get_size@PLT
+    add [rbx+PKG_TEXT],eax
+    cmp dword ptr [rbx+PKG_TEXT],TEXT_LIMIT
+    ja 1f
+    /* Also return any prepared Chapter in rdx, transferring it exactly
+     * once and only after charging the same number of source bytes. */
+    mov rdx,[r13+24]
+    mov qword ptr [r13+24],0
+    jmp .Ltext_return
 1:  mov rdi, r12
     call g_bytes_unref@PLT
     xor r12d, r12d
-2:  mov rax, r12
+2:  xor edx,edx
+.Ltext_return:
+    mov rax, r12
     done pkg_text
 
 /* (bytes, allow_html) -> document. Some publishers use legacy HTML or
@@ -1638,6 +1688,8 @@ frame pkg_navigation
 /* Return the sole source of a bare SVG image viewport. If any other mark
  * could affect the artwork, keep the entire drawing, including its overlays. */
 frame pkg_viewport
+    /* Already checked by pkg_valid. Use the private XML-only parser with
+     * the same no-network/no-DTD limits as the package's other XML. */
     xor esi, esi
     call pkg_parse
     mov rbx, rax
@@ -1684,6 +1736,15 @@ frame pkg_viewport
     call g_strdup@PLT
     mov r14, rax
 .Lviewport_free:
+    /* Complex artwork needs localization. Transfer this validated DOM to
+     * the localizer instead of reparsing and reallocating large data URIs. */
+    test r14, r14
+    jnz .Lviewport_drop
+    test r15d, r15d
+    jz .Lviewport_drop
+    mov rcx, rbx
+    jmp .Lviewport_end
+.Lviewport_drop:
     mov rdi, rbx
     call xmlFreeDoc@PLT
 .Lviewport_end:
@@ -1850,7 +1911,7 @@ frame pkg_art, 32
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
-    call svg_localize@PLT
+    call fast_localize_owned@PLT
     mov r15, rax
 .Lart_release:
     mov rdi, r13
@@ -2239,6 +2300,11 @@ frame pkg_read_item, 32
     test rax, rax
     jz .Lread_bad
     mov [rsp+8], rax
+    test rdx,rdx
+    jz .Lread_parse
+    mov r15,rdx
+    jmp .Lread_release
+.Lread_parse:
     mov rdi, [rbx+PKG_BOOK]
     mov rsi, r13
     mov rdx, rax
@@ -2246,6 +2312,7 @@ frame pkg_read_item, 32
     mov r8, [rbx+PKG_JACKET]
     call epub_chapter@PLT
     mov r15, rax
+.Lread_release:
     mov rdi, [rsp+8]
     call g_bytes_unref@PLT
     jmp .Lread_add
@@ -2335,6 +2402,7 @@ frame pkg_spine
 .Lspine_end:
     done pkg_spine
 
+#include "prefetch.inc"
 frame pkg_epub, PKG_SIZE
     mov r12, rdi
     mov rbx, rsp
@@ -2343,6 +2411,7 @@ frame pkg_epub, PKG_SIZE
     mov ecx, PKG_SIZE/8
     rep stosq
     mov [rbx+PKG_BOOK], r12
+    mov [rbx+PKG_PARALLEL],esi
     xor edx, edx
     lea rcx, [rip+pkg_item_free]
     call pkg_strmap
@@ -2367,15 +2436,34 @@ frame pkg_epub, PKG_SIZE
     mov rdi, rbx
     mov rsi, [rbx+PKG_NCX]
     call pkg_navigation
-1:  mov rdi, r12
+1:  mov rdi, rbx
+    call pkg_prefetch
+    mov r13,rax
+    mov rdi, r12
     mov rsi, [rbx+PKG_JACKET]
     lea rdx, [rbx+PKG_JACKET]
     call pkg_art
     mov [r12+B_COVER], rax
+    test r13,r13
+    jz .Lspine_ready
+    mov rdi,r13
+    call g_thread_join@PLT
+.Lspine_ready:
     mov rdi, rbx
     call pkg_spine
 .Lepub_end:
     mov r12d, eax
+    lea r13,[rbx+PKG_CACHE]
+    mov r14d,[rbx+PKG_CACHED]
+    test r14d,r14d
+    jz .Lcache_released
+.Lrelease_member:
+    release r13, 8, g_bytes_unref
+    release r13, 24, chapter_free
+    add r13,32
+    dec r14d
+    jnz .Lrelease_member
+.Lcache_released:
     release rbx, PKG_SEEN, g_hash_table_unref
     release rbx, PKG_LABELS, g_hash_table_unref
     release rbx, PKG_ITEMS, g_hash_table_unref

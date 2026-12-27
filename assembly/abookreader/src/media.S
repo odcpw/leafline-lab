@@ -6,9 +6,60 @@
 .align 8
 slots: .zero CAP*16
 stamp: .zero 4
+.balign 8
+.Lsource: .zero 8
+.Lpng:    .zero 8
 .text
+
+/* Inline illustrations and the large viewer have identical 1800px bounds.
+ * Reuse one encoded PNG across placement changes. The strong GBytes key
+ * prevents address reuse, even if a redraw evicts the original LRU slot.
+ * The UI owns these refs. A chapter switch or close releases both. */
+.Ldrop_png:
+    sub rsp,8
+    xor edi,edi
+    xchg rdi,[rip+.Lsource]
+    test rdi,rdi
+    jz 1f
+    call g_bytes_unref@PLT
+    xor edi,edi
+    xchg rdi,[rip+.Lpng]
+    call g_bytes_unref@PLT
+1:  add rsp,8
+    ret
+
+proc fullsize_png
+    cmp rdi,[rip+.Lsource]
+    jne .Lrender
+    mov rdi,[rip+.Lpng]
+    jmp g_bytes_ref@PLT
+.Lrender:
+    enter3
+    mov rbx,rdi
+    mov esi,1800
+    mov edx,1800
+    call art_kitty_png@PLT
+    mov r12,rax
+    test rax,rax
+    jz .Lrendered
+    mov rdi,rax
+    call g_bytes_get_size@PLT
+    cmp rax,2*1024*1024
+    ja .Lrendered
+    call .Ldrop_png
+    mov rdi,rbx
+    call g_bytes_ref@PLT
+    mov [rip+.Lsource],rax
+    mov rdi,r12
+    call g_bytes_ref@PLT
+    mov [rip+.Lpng],rax
+.Lrendered:
+    mov rax,r12
+    leave3
+
 proc clear_art
     enter3
+    call .Ldrop_png
     lea rbx,[rip+slots]
     mov r12d,CAP
 1:  mov rdi,[rbx]

@@ -8,8 +8,18 @@
 .Lnew_book: .zero 8
 .Lnew_thumb: .zero 8
 .Lready: .zero 4
-.Ldraw: .zero 4
+.Ldraw: .zero 4                  /* bit 0 full, bit 1 edit, bit 2 READ -> FIND */
+.Lpainted_find: .zero 4
+.Lturn_ch: .zero 4
+.Lturn_toc: .zero 4
+.Lcan_index: .zero 4
+.globl fast_find_delta,fast_edited
+.hidden fast_find_delta,fast_edited
+fast_find_delta: .zero 4
+fast_edited: .zero 4
 .section .rodata
+.balign 8
+.Lopen_pause: .quad 0,1500000
 .Lopen_thread: .asciz "open-book"
 .Lopening: .asciz "Opening book…   Esc  Cancel"
 .Lcancelled: .asciz "Open cancelled"
@@ -119,11 +129,26 @@ proc preview_book
     mov [rip+.Lnew_book],rax
     test rax,rax
     jz 1f
+    /* Interactive initial book only. Explicit library opens, later book
+     * switches, --inspect and indexing still publish a ready thumbnail. */
+    cmp qword ptr [rip+book],0
+    jne .Lmake_thumb
+    cmp dword ptr [rip+arg_library],0
+    je 1f
+.Lmake_thumb:
     mov rdi,[rax+B_COVER]
     call thumb_save
     mov [rip+.Lnew_thumb],rax
 1:  mov eax,1
     xchg [rip+.Lready],eax
+    cmp qword ptr [rip+book],0
+    je .Ldecoded_now
+    lea rdi,[rip+.Lready]
+    mov esi,129                        /* FUTEX_WAKE_PRIVATE */
+    mov edx,1
+    mov eax,202
+    syscall
+.Ldecoded_now:
     xor eax,eax
     pop rbx
     ret
@@ -151,6 +176,7 @@ proc switch_path
     call .Ldecode
     jmp .Lcommit
 .Lswitch:
+    call fast_thumb_finish@PLT
     cmp qword ptr [rip+save_due],0
     je 1f
     call save_state
@@ -215,7 +241,19 @@ proc switch_path
     xor eax,eax
     leave3
 1:  /* Preserve typed-ahead keys for fast opens before showing a modal. */
-    mov edi,1500
+    lea rdi,[rip+.Lready]
+    mov esi,128                        /* FUTEX_WAIT_PRIVATE while zero */
+    xor edx,edx
+    lea r10,[rip+.Lopen_pause]
+    mov eax,202
+    syscall
+    cmp eax,-110                       /* timeout */
+    je .Lload_wait
+    cmp eax,-11                        /* already ready */
+    je .Lload_wait
+    test eax,eax
+    jns .Lload_wait
+    mov edi,1500                       /* original sleep on unavailable futex */
     call g_usleep@PLT
     jmp .Lload_wait
 .Ljoin:
@@ -239,6 +277,7 @@ proc switch_path
     call .Ldrop_active
 1:  mov [rip+curvol],r13
     mov [rip+book],r12
+    mov dword ptr [rip+.Lcan_index],1
     mov rax,[r13+V_POS]
     mov [rip+pos],rax
     mov eax,[r13+V_POS+8]
@@ -310,6 +349,10 @@ proc interactive
 1:  call screen_init
     call theme_tick
     call reflow
+    cmp dword ptr [rip+arg_library],0
+    jne .Lscan_init
+    call fast_thumb_start@PLT
+.Lscan_init:
     call scan_start
     cmp dword ptr [rip+arg_library],0
     je 1f
@@ -326,6 +369,7 @@ proc interactive
     call tiles_done
     call screen_done
     call tty_close
+    call fast_thumb_finish@PLT
     call scan_stop
     call desktop_close
     call shelf_close
@@ -370,7 +414,9 @@ proc interactive
     call save_state
     mov eax,[rip+failed_save]
     or [rip+.Ldraw],eax
-2:  call search_tick
+2:  call fast_thumb_poll@PLT
+    or [rip+.Ldraw],eax
+    call search_tick
     or [rip+.Ldraw],eax
     call desktop_poll
     or [rip+.Ldraw],eax
@@ -385,21 +431,162 @@ proc interactive
     xchg eax,[rip+.Ldraw]
     test eax,eax
     je .Lwait
+    /* Only pure edits of an already visible FIND leave the page,
+     * geometry, theme and image placements unchanged. Any other event
+     * or invalidation in the input batch forces the ordinary full frame. */
+    /* A direct keyboard open from READ, with no other invalidation,
+     * covers the old page with a complete panel; no second layout or
+     * image sweep. Mixed input (except edits) still forces full redraw. */
+    cmp eax,8
+    jb .Lnot_page
+    jne .Lwhole
+    cmp dword ptr [rip+panel],READ
+    jne .Lwhole
+    mov eax,[rip+.Lturn_ch]
+    cmp eax,[rip+pos+P_CH]
+    jne .Lwhole
+    mov eax,[rip+.Lturn_toc]
+    cmp eax,[rip+toc_idx]
+    jne .Lwhole
+    mov rax,[rip+current_ch]
+    test rax,rax
+    jz .Lwhole
+    mov rax,[rax+C_FIGS]
+    cmp dword ptr [rax+PA_LEN],0
+    jne .Lwhole
+    mov eax,[rip+cols]
+    sub eax,24
+    cmp eax,476
+    ja .Lwhole
+    mov eax,[rip+rows]
+    sub eax,8
+    cmp eax,192
+    ja .Lwhole
+    mov eax,[rip+rail]
+    test eax,eax
+    jz .Lturn_ok
+    cmp eax,[rip+body_x]       /* bookmark in margin could touch rail */
+    jae .Lwhole
+.Lturn_ok:
+    call next_paint_page
+    jmp .Lwait
+.Lnot_page:
+    cmp eax,4
+    jb .Lmaybe_edit
+    test eax,1
+    jnz .Lwhole
+    cmp dword ptr [rip+panel],FIND
+    jne .Lwhole
+    cmp dword ptr [rip+cols],24
+    jl .Lwhole
+    cmp dword ptr [rip+rows],8
+    jl .Lwhole
+    mov dword ptr [rip+zone_count],0
+    call fast_begin_delta@PLT
+    mov dword ptr [rip+.Lpainted_find],1
+    jmp .Lrender_find
+.Lmaybe_edit:
+    cmp eax,2
+    jne .Lwhole
+    cmp dword ptr [rip+.Lpainted_find],1
+    jne .Lwhole
+    cmp dword ptr [rip+panel],FIND
+    jne .Lwhole
+    mov dword ptr [rip+zone_count],0
+    /* Do not start or sweep Kitty placements; no image has changed. */
+    call fast_begin_delta@PLT
+    mov dword ptr [rip+fast_find_delta],1
+.Lrender_find:
+    call panel_render
+    mov dword ptr [rip+fast_find_delta],0
+    call reader_footer
+    call present
+    jmp .Lwait
+.Lwhole:
     call paint_frame
+    mov dword ptr [rip+.Lpainted_find],0
+    cmp dword ptr [rip+cols],24
+    jl .Lwait
+    cmp dword ptr [rip+rows],8
+    jl .Lwait
+    cmp dword ptr [rip+panel],FIND
+    sete byte ptr [rip+.Lpainted_find]
 .Lwait:
     mov edi,40
     mov ebx,64
 .Lread:
     call tty_next
+    cmp eax,0x120000                    /* worker-ready sentinel, not a key */
+    je .Lpass
     test eax,eax
-    jz .Lpass
+    jnz .Ldispatch_key
+    /* First idle 40 ms while reading, never in a command or the library.
+     * One speculative pass per open, with much smaller limits than FIND.
+     * No extra wakeup, spin, or change to the input/signal deadlines. */
+    cmp ebx,64
+    jne .Lpass
+    cmp dword ptr [rip+.Lcan_index],0
+    je .Lpass
+    cmp dword ptr [rip+panel],READ
+    jne .Lpass
+    mov dword ptr [rip+.Lcan_index],0
+    call fast_find_idle@PLT
+    jmp .Lpass
+.Ldispatch_key:
     mov edi,eax
+    mov dword ptr [rip+fast_edited],0
+    cmp dword ptr [rip+panel],READ
+    jne .Lordinary_key
+    cmp eax,6
+    je .Ldirect_find
+    cmp eax,'/'
+    je .Ldirect_find
+    /* At most one direct page/line movement; a second event in the
+     * batch cannot borrow an intermediate chapter as the last display. */
+    cmp dword ptr [rip+.Ldraw],0
+    jne .Lordinary_key
+    cmp edi,' '
+    je .Ldirect_turn
+    cmp edi,K_ENTER
+    je .Ldirect_turn
+    cmp edi,'j'
+    je .Ldirect_turn
+    cmp edi,'k'
+    je .Ldirect_turn
+    cmp edi,K_PGDN
+    je .Ldirect_turn
+    cmp edi,K_PGUP
+    je .Ldirect_turn
+    lea eax,[rdi-K_UP]
+    cmp eax,K_RIGHT-K_UP
+    ja .Lordinary_key
+.Ldirect_turn:
+    mov eax,[rip+pos+P_CH]
+    mov [rip+.Lturn_ch],eax
+    mov eax,[rip+toc_idx]
+    mov [rip+.Lturn_toc],eax
+    mov dword ptr [rip+fast_edited],7
+    jmp .Lordinary_key
+.Ldirect_find:
+    mov dword ptr [rip+fast_edited],3
+.Lordinary_key:
     call dispatch
-    mov dword ptr [rip+.Ldraw],1
+    mov eax,[rip+fast_edited]
+    inc eax
+    or [rip+.Ldraw],eax
     cmp dword ptr [rip+quit_flag],0
     jne .Lstop
     dec ebx
     jz .Lpass
+    /* Flush a completed editor batch without two clock reads and a
+     * redundant zero-time poll. Don't split keys from the same read or
+     * ignore a pending signal. The next wait still checks the tty. */
+    test dword ptr [rip+.Ldraw],1
+    jnz .Lmore_keys
+    call fast_tty_drained@PLT
+    test eax,eax
+    jnz .Lpass
+.Lmore_keys:
     xor edi,edi
     jmp .Lread
 .Lstop:

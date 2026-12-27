@@ -36,7 +36,9 @@
     ret
 
 /* Low six bits of utf8proc_property_t's boundclass byte, libutf8proc.so.3. */
+.equ U8_FLAGS, 20
 .equ U8_BOUNDCLASS, 21
+.equ U8_PREPEND, 13
 .equ U8_EXTENDED_PICTOGRAPHIC, 19
 
 /* One *extended* grapheme at a nonempty cursor (rdi, end rsi).
@@ -45,13 +47,14 @@
  * combining marks counts as content. Controls occupy replacement cells. */
 .Lcluster:
     movzx ecx, byte ptr [rdi]
-    test cl, cl
-    js .Lcomplex
     lea rax, [rdi+1]
+    test cl, cl
+    js .Ltry_simple
+    mov edx, 1
     cmp rax, rsi
     jae .Lascii
     cmp byte ptr [rax], 0
-    js .Lcomplex                  /* possible combining mark after ASCII */
+    js .Lcheck_suffix
     cmp ecx, 13
     jne .Lascii
     cmp byte ptr [rax], 10
@@ -61,7 +64,6 @@
     mov ecx, 1
     ret
 .Lascii:
-    mov edx, 1
     cmp ecx, 127
     je .Ldel
     cmp ecx, 32
@@ -69,6 +71,87 @@
     ret
 .Ldel:
     mov ecx, 1
+    ret
+
+/* A few broad ranges with uniform display properties in the linked
+ * Unicode data. These can end a cluster before ASCII or one another:
+ * no Prepend on the left, no suffix/Hangul/RI or Indic join on the
+ * right. In particular do not take the shortcut before a selector,
+ * ZWJ or possible combining mark. The first scalar must validate in
+ * full. For lookahead only, a malformed sequence would be U+FFFD,
+ * which also breaks in this context. */
+.Ltry_simple:
+    cmp rax, rsi
+    jae .Lcomplex
+    lea edx, [rcx-0xc2]
+    cmp edx, 9                   /* U+0080..02FF, C1 replaced */
+    ja .Ltry_three
+    movzx r8d, byte ptr [rax]
+    sub r8d, 128
+    cmp r8d, 63
+    ja .Lcomplex
+    inc rax
+    shl edx, 6
+    add edx, r8d
+    xor ecx, ecx
+    cmp edx, 32                  /* U+0080..00A0 trim only */
+    setbe cl
+    add ecx, ecx
+    mov edx, 1
+    jmp .Lsimple_end
+.Ltry_three:
+    lea rax, [rdi+3]
+    cmp rax, rsi
+    ja .Lcomplex
+    sub ecx, 0xe4                /* U+4000..9FFF */
+    cmp ecx, 5
+    ja .Ltry_punct
+    movzx r8d, byte ptr [rdi+1]
+    sub r8d, 128
+    cmp r8d, 63
+    ja .Lcomplex
+    movzx r8d, byte ptr [rdi+2]
+    sub r8d, 128
+    cmp r8d, 63
+    ja .Lcomplex
+    mov edx, 2
+    xor ecx, ecx
+    jmp .Lsimple_end
+.Ltry_punct:
+    cmp ecx, -2                  /* U+2010..2027 */
+    jne .Lcomplex
+    cmp byte ptr [rdi+1], 0x80
+    jne .Lcomplex
+    movzx r8d, byte ptr [rdi+2]
+    sub r8d, 0x90
+    cmp r8d, 23
+    ja .Lcomplex
+    mov edx, 1
+    xor ecx, ecx
+.Lsimple_end:
+    cmp rax, rsi
+    jae .Lsimple_ret
+.Lcheck_suffix:
+    movzx r8d, byte ptr [rax]
+    cmp r8d, 0xcb
+    jbe .Lsimple_kind
+    sub r8d, 0xe4
+    cmp r8d, 5
+    jbe .Lsimple_kind
+    cmp r8d, -2
+    jne .Lcomplex
+    lea r8, [rax+2]
+    cmp r8, rsi
+    jae .Lcomplex
+    cmp byte ptr [rax+1], 0x80
+    jne .Lcomplex
+    cmp byte ptr [rax+2], 0x90   /* U+2010..203F or malformed */
+    jb .Lcomplex
+.Lsimple_kind:
+    lea r8, [rdi+1]              /* One source byte means ASCII here. */
+    cmp rax, r8
+    je .Lascii
+.Lsimple_ret:
     ret
 
 .Lcomplex:
@@ -111,13 +194,27 @@
     je .Llookahead
     mov edi, r14d
     mov eax, 1
-    cmp edi, 32
+    cmp edi, 0xa0                  /* ASCII + replacement controls */
     jb .Lmax
-    sub edi, 127
-    cmp edi, 32
-    jbe .Lmax
-    mov edi, r14d
-    call utf8proc_charwidth@PLT
+    /* Same packed charwidth as utf8proc_charwidth, but retain GCB.
+     * After non-ASCII, only Prepend can join an ASCII scalar. This
+     * also holds at the end of a combining sequence: no ASCII right
+     * operand is Indic Consonant, EP, Hangul, RI, Extend or ZWJ. */
+    call utf8proc_get_property@PLT
+    movzx ecx, byte ptr [rax+U8_BOUNDCLASS]
+    movzx eax, byte ptr [rax+U8_FLAGS]
+    shr eax, 4
+    and eax, 3
+    cmp eax, r15d
+    cmova r15d, eax
+    cmp r12, r13
+    jae .Lfinish_cluster
+    cmp byte ptr [r12], 0
+    js .Lread_next
+    and ecx, 63
+    cmp ecx, U8_PREPEND
+    jne .Lfinish_cluster
+    jmp .Llookahead
 .Lmax:
     cmp eax, r15d
     cmova r15d, eax
@@ -126,6 +223,7 @@
     jae .Lfinish_cluster
     cmp byte ptr [r12], 0
     je .Lfinish_cluster
+.Lread_next:
     mov rdi, r12
     mov rsi, r13
     call .Ldecode
@@ -368,13 +466,23 @@ cells:
 .globl cells_n
 .type cells_n,@function
 cells_n:
-    test esi, esi
-    jle .Lzero
+    cmp esi, 1
+    jl .Lzero
+    je .Lmeasure_byte
     mov esi, esi
     add rsi, rdi
 .Lcount:
     mov edx, -1
     jmp .Lmeasure
+.Lmeasure_byte:
+    /* A lone non-ASCII byte is an invalid scalar, also one cell. */
+    xor eax, eax
+    test rdi, rdi
+    jz .Lbyte_ret
+    cmp byte ptr [rdi], 0
+    setne al
+.Lbyte_ret:
+    ret
 .size cells_n, .-cells_n
 
 .globl fit_bytes
@@ -387,40 +495,125 @@ fit_bytes:
 .Lmeasure:
     test rdi, rdi
     jz .Lzero
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov r12, rdi
-    mov r13, rsi
-    mov r14d, edx
-    mov r15, rdi
-    xor ebx, ebx
+    mov r8, rdi                    /* original pointer */
+    mov r9d, edx                   /* original cell budget (-1 = counting) */
+/* Scan an ASCII prefix with one signed compare per byte. There is no
+ * padding requirement, even in cells_n with a bound past the first NUL.
+ * CRLF costs two cells, but a fit ending between the pair must back off.
+ * Defer the final ASCII byte before any high byte to the UAX scanner.
+ * edx holds the remaining budget at rdi (for counting, -1 minus the
+ * number of cells already seen, modulo 2^32). rax scans ahead of rdi
+ * only until the end bound, NUL, high byte or end of the budget. */
 .Lmeasure_loop:
-    cmp r12, r13
-    jae .Lmeasured
-    cmp byte ptr [r12], 0
-    je .Lmeasured
-    mov rdi, r12
-    mov rsi, r13
-    call .Lcluster
-    add ebx, edx
-    cmp ebx, r14d
-    ja .Lmeasured
-    mov r12, rax
-    jmp .Lmeasure_loop
+    mov rax, rdi
+    mov r10, rsi
+    cmp r9d, -1
+    je .Lmeasure_end
+    lea rcx, [rdi+rdx]
+    cmp rcx, rsi
+    cmovb r10, rcx
+.Lmeasure_end:
+    lea r11, [r10-8]
+    cmp rax, r11
+    ja .Lmeasure_tail
+    .p2align 4
+.Lmeasure_8:
+    cmp byte ptr [rax], 0
+    jle .Lstop
+    cmp byte ptr [rax+1], 0
+    jle .Lstop1
+    cmp byte ptr [rax+2], 0
+    jle .Lstop2
+    cmp byte ptr [rax+3], 0
+    jle .Lstop3
+    cmp byte ptr [rax+4], 0
+    jle .Lstop4
+    cmp byte ptr [rax+5], 0
+    jle .Lstop5
+    cmp byte ptr [rax+6], 0
+    jle .Lstop6
+    cmp byte ptr [rax+7], 0
+    jle .Lstop7
+    add rax, 8
+    cmp rax, r11
+    jbe .Lmeasure_8
+.Lmeasure_tail:
+    cmp rax, r10
+    jae .Lmeasure_limit
+    cmp byte ptr [rax], 0
+    jle .Lstop
+    inc rax
+    jmp .Lmeasure_tail
+.Lstop7:
+    add rax, 4
+.Lstop3:
+    add rax, 2
+.Lstop1:
+    inc rax
+    jmp .Lstop
+.Lstop6:
+    add rax, 4
+.Lstop2:
+    add rax, 2
+    jmp .Lstop
+.Lstop5:
+    inc rax
+.Lstop4:
+    add rax, 4
+.Lstop:
+    cmp byte ptr [rax], 0
+    jne .Lmeasure_complex
 .Lmeasured:
-    mov eax, ebx
-    sub r12, r15
-    cmp r14d, -1
-    cmovne eax, r12d
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
+    cmp r9d, -1
+    jne .Lfit_done
+    sub rax, rdi
+    sub eax, edx
+    dec eax
     ret
+.Lmeasure_limit:
+    cmp rax, rsi
+    jae .Lmeasured
+    cmp byte ptr [rax], 0
+    js .Lmeasure_complex
+    cmp byte ptr [rax], 10
+    jne .Lfit_done
+    cmp rax, rdi
+    je .Lfit_done
+    cmp byte ptr [rax-1], 13
+    jne .Lfit_done
+    dec rax
+.Lfit_done:
+    sub eax, r8d
+    ret
+.Lmeasure_complex:
+    cmp rax, rdi
+    je .Lmeasure_cluster
+    dec rax
+    add edx, edi
+    sub edx, eax
+    mov rdi, rax
+.Lmeasure_cluster:
+    push rdi
+    push rsi
+    push rdx
+    push r8
+    push r9
+    call .Lcluster
+    pop r9
+    pop r8
+    mov ecx, edx
+    pop rdx
+    pop rsi
+    pop rdi
+    sub edx, ecx
+    jnc .Lcluster_fits
+    cmp r9d, -1
+    je .Lcluster_fits
+    mov rax, rdi
+    jmp .Lfit_done
+.Lcluster_fits:
+    mov rdi, rax
+    jmp .Lmeasure_loop
 .Lzero:
     xor eax, eax
     ret
@@ -662,6 +855,61 @@ line_at:
 .Lscan_row:
     cmp r13, rbx
     jae .Lhard_break
+    /* This paragraph is already length-bounded. Keep the final lane
+     * for lookahead: stop one byte *before* the first high byte. Each
+     * consumed ASCII byte costs one cell; CRLF may straddle two batches,
+     * but both halves are spaces and a break is only taken on content.
+     * No batch may cross the cell limit. Beyond it, spaces still extend
+     * the break as usual until the first overflowing content cluster. */
+    lea rax, [r13+16]
+    cmp rax, rbx
+    ja .Lscan_single
+    mov edx, [rbp+FL_WIDTH]
+    sub edx, r14d
+    jbe .Lscan_single
+    movdqu xmm0, [r13]
+    pmovmskb eax, xmm0
+    test al, 3
+    jnz .Lscan_single
+    or eax, 0x10000
+    bsf ecx, eax
+    dec ecx
+    cmp ecx, edx
+    cmova ecx, edx
+    /* Signed (byte + 1) < 34 selects <=32 and DEL among ASCII. */
+    paddb xmm0, [rip+.Ladd_one]
+    movdqa xmm1, [rip+.Lbelow]
+    pcmpgtb xmm1, xmm0
+    pmovmskb r8d, xmm1
+    mov eax, -1
+    shl eax, cl
+    not eax
+    and r8d, eax
+    lea rax, [r13+rcx]
+    add r14d, ecx
+    test r8d, r8d
+    jz .Ladvance
+    /* Last set bit ends the final run. Find the last zero preceding
+     * it, or merge a run starting at lane zero with the prior batch. */
+    bsr ecx, r8d
+    lea r9, [r13+rcx+1]
+    mov edx, -1
+    shl edx, cl
+    or edx, r8d
+    not edx
+    bsr edx, edx
+    jz .Lstarts_space
+    lea rdx, [r13+rdx+1]
+    mov [rsp+WR_BREAK], rdx
+    jmp .Lsave_space
+.Lstarts_space:
+    cmp [rsp+WR_NEXT], r13
+    je .Lsave_space
+    mov [rsp+WR_BREAK], r13
+.Lsave_space:
+    mov [rsp+WR_NEXT], r9
+    jmp .Ladvance
+.Lscan_single:
     mov rdi, r13
     mov rsi, rbx
     call .Lcluster
@@ -932,3 +1180,8 @@ layout:
     pop rbp
     ret
 .size layout, .-layout
+
+.section .rodata
+.balign 16
+.Ladd_one: .fill 16,1,1
+.Lbelow:   .fill 16,1,34

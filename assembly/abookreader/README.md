@@ -1,35 +1,41 @@
 # Leafline in x86-64 assembly
 
-`abookreader` packages the original `aebookreader` application and the ASuite
-reader components. All three outputs open EPUB and UTF-8 text, render a terminal
-reader and shelf, and save progress, notes, highlights, bookmarks and settings.
+Both builds run the [same reader](src/). It opens EPUB and UTF-8 text,
+supports inline Kitty images and saves positions, notes, highlights,
+bookmarks and settings.
 
-| Output | Application | Linked code |
-| --- | --- | --- |
-| `bin/system` | Original reader in `src/` | Host libraries and glibc |
-| `bin/full` | Original reader in `src/` | ASuite static PIE |
-| `bin/next` | Original plus [the reader overlay](next/) | Same ASuite archives as `full` |
+| Executable | Library implementation |
+| --- | --- |
+| `bin/system` | Dynamic host libraries and glibc |
+| `bin/full` | [ASuite](../asuite/README.md) static PIE |
 
-**Compare system with full to measure the library change.** With ICU 78 the
-linker takes the same 27 application objects for both. Other ICU majors require
-the host symbol suffix in `desktop.S` and `search.S` for the system link. These
-measurements include static versus dynamic loading and differences in API scope.
+On ICU 78 both links use the same 28 application objects. With another
+ICU major the system build recompiles `desktop.S` and `search.S` for the
+host symbol suffix. See `build/*.debug.map` for both link maps.
 
-Both static links use the ASuite **next** library revision, including its
-DEFLATE fix. The older standalone build also named `full` used earlier libraries.
-In this tree, comparing `full` with `next` measures the application overlay.
-That overlay changes ZIP member ownership, prefetch, text layout, incremental
-painting, search and cover processing. First prose can appear while artwork
-is still pending. Measure the finished thumbnail separately.
+The [system adapter](system.S) locks libzip access during concurrent
+chapter prefetch, checks each stream through EOF and calls librsvg's
+document renderer. ASuite can transfer ownership of a verified ZIP
+member directly and reuse a reduced JPEG across two SVG renders. The
+comparison includes static versus dynamic loading and differences in
+library scope.
+
+Both builds use bounded chapter prefetch, incremental painting and
+deferred cover rendering. First prose can appear while the shelf
+thumbnail and sidebar are still rendering. Measure the finished artwork
+separately. For full-size Kitty transfers, the reader can reuse a fully
+decoded, unscaled RGB(A) PNG that has no ancillary chunks. A one-entry
+cache holds up to 2 MiB of encoded artwork for reopening an illustration
+without decoding it again. It is released on chapter changes.
 
 ## Build and run
 
-From the repository root on x86-64 Linux, use GCC, GNU Make, GNU binutils and
-GNU patch. The static builds need no system library development packages.
+From the repository root on x86-64 Linux, use GCC, GNU Make
+and GNU binutils. The static build needs no system library development packages.
 
 ```sh
 make -j2 -C assembly/abookreader static
-assembly/abookreader/bin/next --preview 124x37 --sample
+assembly/abookreader/bin/full --preview 124x37 --sample
 ```
 
 The system link also needs a recent glibc and development packages providing
@@ -58,12 +64,14 @@ private profile. Choose a new directory for each variant.
 ```sh
 profile=$(mktemp -d)
 env -i PATH=/usr/bin HOME="$profile" TERM=xterm-256color LANG=C.UTF-8 \
-    assembly/abookreader/bin/next --sample
+    assembly/abookreader/bin/full --sample
 ```
 
 Press Space to turn a page, `/` to search, `l` for the shelf, `?` for help
-and `q` to quit. Make copies the shared EPUB into `assets/` next to `bin/`.
-All links retain the original CLI name and `aebookreader` XDG data and cache
+and `q` to quit. In a compatible Kitty or Ghostty terminal, use `v` for
+the cover and `i` for the first visible illustration. Press `]` for the next
+chapter. The build copies the shared EPUB into `assets/` next to `bin/`.
+Both links retain the original CLI name and `aebookreader` XDG data and cache
 directories. Running without isolation can open an existing profile.
 
 ## Limits
@@ -78,3 +86,10 @@ WAL or arbitrary queries. Keep backups of valuable notes.
 
 See the [ASuite reader scope and notices](../asuite/README.md) and the
 [book notice](../../assets/BOOK-LICENSE.md).
+
+## Optional library probe
+
+With Python 3.11 or newer and Pillow installed, run
+`make -C assembly/abookreader observe` from the repository root.
+The [observed calls](../OBSERVED.md) include reproduction instructions
+and scope. This target relinks the static reader separately from timing.

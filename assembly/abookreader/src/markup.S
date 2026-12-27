@@ -7,6 +7,8 @@
 .equ X_CHILD,24
 .equ X_NEXT,48
 .equ X_TEXT,80
+.equ X_PROP,88                    /* xmlNode.properties; no DTD defaults */
+.equ G_CAP,16                     /* allocated_len includes NUL */
 .equ G_LEN,8                      /* GString: char *str; gsize len */
 
 /* Per-document state on the epub_chapter stack. */
@@ -54,6 +56,9 @@
 .endm
 
 .section .rodata
+.p2align 4
+.Lspaces:   .fill 16,1,32
+.Ldel:      .fill 16,1,127
 .Lutf8:     .asciz "UTF-8"
 .Lentity:   .ascii "<!ENTITY"
 .Lattlist:  .ascii "<!ATTLIST"
@@ -170,39 +175,81 @@ markup_document:
     jz .Ldoc_none
     cmp r12,8388608
     ja .Ldoc_none
+    /* Validate before XML or HTML recovery. In particular the system
+     * HTML parser may otherwise recover documents containing NULs. */
     mov rdi,rbx
     mov rsi,r12
     xor edx,edx
     call g_utf8_validate@PLT
     test eax,eax
     jz .Ldoc_none
-    mov rdi,rbx
-    mov rsi,r12
-    lea rdx,[rip+.Lentity]
-    mov ecx,8
-    call memmem@PLT
-    test rax,rax
-    jnz .Ldoc_none
-    mov rdi,rbx
-    mov rsi,r12
-    lea rdx,[rip+.Lattlist]
-    mov ecx,9
-    call memmem@PLT
-    test rax,rax
-    jnz .Ldoc_none
-    /* Bound the DOM even for an entry full of empty elements. */
-    xor eax,eax
+    /* Both forbidden declarations begin with '<'. Scan once, checking only
+     * those candidate starts. Neither vector nor marker loads need padding. */
+    mov r8,[rip+.Lentity]
+    mov r9,[rip+.Lattlist]
+    mov eax,0x3c3c3c3c
+    movd xmm1,eax
+    pshufd xmm1,xmm1,0
+    mov rsi,rbx
+    lea rdx,[rbx+r12]
     xor ecx,ecx
 .Ldoc_count:
-    cmp byte ptr [rbx+rax], '<'
-    jne .Ldoc_next
+    /* Leave 8 bytes after the vector to make every candidate marker
+     * comparison safe (including a last-lane <!ATTLIST). */
+    lea rdi,[rsi+40]
+    cmp rdi,rdx
+    ja .Ldoc_tail
+    movdqu xmm0,[rsi]
+    movdqu xmm2,[rsi+16]
+    pcmpeqb xmm0,xmm1
+    pcmpeqb xmm2,xmm1
+    pmovmskb eax,xmm0
+    pmovmskb r10d,xmm2
+    shl r10d,16
+    or r10d,eax
+    jnz .Ldoc_found
+.Ldoc_next:
+    add rsi,32
+    jmp .Ldoc_count
+.Ldoc_found:
+    bsf eax,r10d
     inc ecx
     cmp ecx,250000
     ja .Ldoc_none
-.Ldoc_next:
-    inc rax
-    cmp rax,r12
-    jb .Ldoc_count
+    cmp [rsi+rax],r8
+    je .Ldoc_none
+    cmp [rsi+rax],r9
+    jne .Ldoc_bit
+    cmp byte ptr [rsi+rax+8],'T'
+    je .Ldoc_none
+.Ldoc_bit:
+    lea edi,[r10-1]
+    and r10d,edi
+    jnz .Ldoc_found
+    jmp .Ldoc_next
+.Ldoc_tail:
+    cmp rsi,rdx
+    jae .Ldoc_parse
+    cmp byte ptr [rsi],'<'
+    jne .Ldoc_advance
+    inc ecx
+    cmp ecx,250000
+    ja .Ldoc_none
+    lea rax,[rsi+8]
+    cmp rax,rdx
+    ja .Ldoc_advance
+    cmp [rsi],r8
+    je .Ldoc_none
+    cmp [rsi],r9
+    jne .Ldoc_advance
+    cmp rax,rdx
+    je .Ldoc_advance
+    cmp byte ptr [rax],'T'
+    je .Ldoc_none
+.Ldoc_advance:
+    inc rsi
+    jmp .Ldoc_tail
+.Ldoc_parse:
     mov rdi,rbx
     mov esi,r12d
     xor edx,edx
@@ -226,19 +273,271 @@ markup_document:
     done 16
 .size markup_document,.-markup_document
 
+/* Share the space and output-capacity rule between canonical UTF-8 widths.
+ * Leave at least one byte for the sentinel; on shortage, let GString grow
+ * through its normal API with the original pending-space state. */
+.macro utf_room width
+    lea r8,[rcx+r13+\width]
+    cmp r8,rsi
+    ja .Lsync
+    test r13d,r13d
+    jz 1f
+    xor r13d,r13d
+    test rcx,rcx
+    jz 1f
+    mov byte ptr [rdi+rcx],32
+    inc rcx
+1:
+.endm
+
 /* Append into a GString, carrying a pending space across inline boundaries.
  * With ecx != 0 keep only lower-case alphanumerics (heading comparison).
  * Returns the pending-space bit, never a trailing space in the output. */
 .type .Lappend,@function
 .Lappend:
-    frame
+    frame 16
     mov rbx,rdi
     mov r12,rsi
     mov r13d,edx
     mov r14d,ecx
     test r12,r12
     jz .Lappend_end
+    test r14d,r14d
+    jnz .Ldecode
+    /* Input belongs to the DOM or a separate completed string; never the
+     * destination GString. Obtain a real bound before any SIMD reads. */
+    mov rdi,r12
+    call strlen@PLT
+    lea rax,[r12+rax]
+    mov [rsp],rax
+    mov [rsp+8],r12
 .Lscalar:
+    test r14d,r14d
+    jnz .Ldecode
+    /* Cache the public GString fields until a call or return. Keep a byte
+     * for the terminator. Growth still goes through the original API. */
+    mov rdi,[rbx]
+    mov rcx,[rbx+G_LEN]
+    mov rsi,[rbx+G_CAP]
+    dec rsi
+.Lprose:
+    movzx eax,byte ptr [r12]
+    cmp al,32
+    jbe .Lcontrol
+    cmp al,127
+    jae .Lnonascii
+    cmp rcx,rsi
+    jae .Lsync
+    test r13d,r13d
+    jz .Lprint
+    xor r13d,r13d
+    test rcx,rcx
+    jz .Lprint
+    mov byte ptr [rdi+rcx],32
+    inc rcx
+    cmp rcx,rsi
+    jae .Lsync
+.Lprint:
+    /* Run whole vectors without the scalar preamble. r11d carries the
+     * preceding vector's last space until we know the next byte; no call
+     * sees the tentative output or a partial scalar. */
+    lea r10,[r12+16]
+    cmp r10,[rsp]
+    ja .Lone
+    lea r10,[rcx+16]
+    cmp r10,rsi
+    ja .Lone
+    xor r11d,r11d
+.Lvector:
+    movdqu xmm0,[r12]
+    movdqa xmm1,[rip+.Lspaces]
+    movdqa xmm2,xmm1
+    pcmpgtb xmm1,xmm0
+    pcmpeqb xmm2,xmm0
+    movdqa xmm3,[rip+.Ldel]
+    pcmpeqb xmm3,xmm0
+    por xmm1,xmm3
+    pmovmskb r8d,xmm1
+    pmovmskb r9d,xmm2
+    lea edx,[r9+r9]
+    or edx,r11d
+    and edx,r9d
+    movdqu [rdi+rcx],xmm0
+    or edx,r8d
+    jnz .Lprefix
+    shr r9d,15
+    mov r11d,r9d
+    add r12,16
+    add rcx,16
+    lea r10,[r12+16]
+    cmp r10,[rsp]
+    ja .Ldefer
+    lea r10,[rcx+16]
+    cmp r10,rsi
+    jbe .Lvector
+.Ldefer:
+    mov r13d,r11d
+    sub rcx,r13
+    jmp .Lprose
+.Lprefix:
+    bsf edx,edx
+    test edx,edx
+    jz .Ldefer
+    add r12,rdx
+    add rcx,rdx
+    dec edx
+    bt r9d,edx
+    setc r13b
+    sub rcx,r13
+    jmp .Lprose
+.Lone:
+    mov [rdi+rcx],al
+    inc rcx
+    inc r12
+    jmp .Lprose
+.Lcontrol:
+    test al,al
+    jz .Lprose_done
+    inc r12
+    cmp al,32
+    je .Lpending
+    mov edx,0x3600                  /* HT LF FF CR; not VT */
+    bt edx,eax
+    jnc .Lprose
+.Lpending:
+    mov r13d,1
+    jmp .Lprose
+.Lprose_done:
+    mov [rbx+G_LEN],rcx
+    mov byte ptr [rdi+rcx],0
+    jmp .Lappend_end
+.Lnonascii:
+    /* Canonical UTF-8 whose code point cannot be filtered or whitespace
+     * needs no conversion round trip. Keep C1, NBSP and every possible
+     * Unicode separator, BOM or bidi control on the ordinary scalar path.
+     * Bad spellings (including overlong forms) retain the old decoder. */
+    cmp al,0xc2
+    jb .Lnot_direct
+    cmp al,0xe0
+    jb .Ltwo
+    cmp al,0xf0
+    jae .Lfour
+    lea rdx,[r12+3]
+    cmp rdx,[rsp]
+    ja .Lsync
+    movzx edx,word ptr [r12+1]
+    mov r8d,edx
+    and r8d,0xc0c0
+    cmp r8d,0x8080
+    jne .Lsync
+    cmp al,0xe2
+    je .Lpunct
+    ja .Lthree_high
+    cmp al,0xe0
+    je .Lthree_low
+    cmp dx,0x809a                 /* U+1680 */
+    je .Lsync
+    jmp .Lcopy_three
+.Lthree_low:
+    cmp dl,0xa0                   /* overlong */
+    jb .Lsync
+    jmp .Lcopy_three
+.Lthree_high:
+    cmp al,0xe3
+    je .Lideographic
+    cmp al,0xed
+    jb .Lcopy_three
+    je .Lhangul
+    cmp al,0xef
+    jne .Lcopy_three
+    cmp dx,0xbfbb                 /* U+FEFF */
+    je .Lsync
+    jmp .Lcopy_three
+.Lhangul:
+    cmp dl,0xa0                   /* surrogate */
+    jae .Lsync
+    jmp .Lcopy_three
+.Lideographic:
+    cmp dx,0x8080                 /* U+3000 */
+    je .Lsync
+    jmp .Lcopy_three
+.Lpunct:
+    cmp dx,0x9f81                 /* U+205F */
+    je .Lsync
+    cmp dl,0x80
+    jne .Lcopy_three
+    cmp dh,0x8a                   /* U+2000..200A */
+    jbe .Lsync
+    cmp dh,0xa8                   /* U+2028..202F */
+    jb .Lcopy_three
+    cmp dh,0xaf
+    jbe .Lsync
+.Lcopy_three:
+    utf_room 3
+    mov [rdi+rcx],al
+    mov [rdi+rcx+1],dx
+    add r12,3
+    add rcx,3
+    jmp .Lprose
+.Ltwo:
+    lea rdx,[r12+2]
+    cmp rdx,[rsp]
+    ja .Lsync
+    mov dl,[r12+1]
+    cmp al,0xc2
+    jne .Ltwo_cont
+    cmp dl,0xa0                   /* C1 or NBSP */
+    jbe .Lsync
+.Ltwo_cont:
+    and dl,0xc0
+    cmp dl,0x80
+    jne .Lsync
+    utf_room 2
+    mov dx,[r12]
+    mov [rdi+rcx],dx
+    add r12,2
+    add rcx,2
+    jmp .Lprose
+.Lfour:
+    cmp al,0xf4
+    ja .Lsync
+    lea rdx,[r12+4]
+    cmp rdx,[rsp]
+    ja .Lsync
+    mov edx,[r12]
+    mov r8d,edx
+    and r8d,0xc0c0c000
+    cmp r8d,0x80808000
+    jne .Lsync
+    cmp al,0xf0
+    jne .Lfour_high
+    cmp dh,0x90                   /* overlong */
+    jb .Lsync
+    jmp .Lcopy_four
+.Lfour_high:
+    cmp al,0xf4
+    jne .Lcopy_four
+    cmp dh,0x90                   /* above U+10FFFF */
+    jae .Lsync
+.Lcopy_four:
+    utf_room 4
+    mov [rdi+rcx],edx
+    add r12,4
+    add rcx,4
+    jmp .Lprose
+.Lnot_direct:
+    /* Mirror .Ladvance if copied bytes have a stray continuation. */
+    and eax,0xc0
+    cmp eax,0x80
+    jne .Lsync
+    cmp r12,[rsp+8]
+    je .Lsync
+    inc r12
+    jmp .Lprose
+.Lsync:
+    mov [rbx+G_LEN],rcx
+    mov byte ptr [rdi+rcx],0
+.Ldecode:
     movzx r15d,byte ptr [r12]
     test r15d,r15d
     jz .Lappend_end
@@ -296,7 +595,7 @@ markup_document:
     jmp .Lscalar
 .Lappend_end:
     mov eax,r13d
-    done
+    done 16
 
 /* Return a cleaned owned string from nullable UTF-8; esi = key mode. */
 .Lclean:
@@ -324,8 +623,15 @@ markup_document:
     mov r12,[rbx+M_RUN]
     cmp qword ptr [r12+G_LEN],0
     je .Lflushed
-    mov rdi,[r12]
-    call g_strdup@PLT
+    /* The exact length is already available. In particular, don't make
+     * strlen and strcpy re-scan each completed paragraph in the static CRT. */
+    mov r13,[r12+G_LEN]
+    lea rdi,[r13+1]
+    call g_malloc@PLT
+    mov rdi,rax
+    mov rsi,[r12]
+    lea rdx,[r13+1]
+    call memcpy@PLT
     mov rsi,rax
     mov rdi,[rbx+M_CH]
     mov rdi,[rdi+C_BLOCKS]
@@ -520,6 +826,10 @@ markup_document:
 .Lpicture:
     frame
     mov rbx,rdi
+    /* A speculative prose parse cannot load media before jacket
+     * resolution. Abort this attempt and let main parse it normally. */
+    cmp qword ptr [rbx+M_COVER],-1
+    je .Lpicture_limit
     mov r12,rsi
     mov r13d,edx
     mov r14,[rbx+M_CH]
@@ -683,26 +993,52 @@ markup_document:
     call .Ltext
     jmp .Lnext_node
 .Lelement:
+    /* All table entries start with lowercase ASCII. Skip calls for
+     * different initials, and handle the frequent paragraph directly. */
+    mov rdi,[r12+X_NAME]
+    movzx eax,byte ptr [rdi]
+    or al,32
+    cmp al,'p'
+    jne .Ltag_start
+    cmp byte ptr [rdi+1],0
+    je .Lparagraph
+.Ltag_start:
     lea r15,[rip+.Ltags]
 .Ltag_find:
-    cmp byte ptr [r15+2],0
-    je .Ltag_match
-    mov rdi,[r12+X_NAME]
+    movzx ecx,byte ptr [r15+2]
+    test ecx,ecx
+    jz .Ltag_match
+    cmp [r15+3],al
+    je .Ltag_try
+.Ltag_step:
+    lea r15,[r15+rcx+3]
+    jmp .Ltag_find
+.Ltag_try:
     lea rsi,[r15+3]
     call g_ascii_strcasecmp@PLT
     test eax,eax
     jz .Ltag_match
-    movzx eax,byte ptr [r15+2]
-    lea r15,[r15+rax+3]
-    jmp .Ltag_find
+    mov rdi,[r12+X_NAME]
+    mov al,[rdi]
+    or al,32
+    movzx ecx,byte ptr [r15+2]
+    jmp .Ltag_step
 .Ltag_match:
     movzx r15d,word ptr [r15]
     test r15d,T_SKIP
     jnz .Lnext_node
     test r15d,T_TITLE
     jnz .Lwalk_title
+    jmp .Ltag_visible
+.Lparagraph:
+    mov r15d,T_BREAK
+.Ltag_visible:
     test r13d,T_HEAD
     jnz .Lnext_node
+    /* This DOM has no implicit/default attributes. No properties means
+     * no hidden state, structural type, object MIME or anchor. */
+    cmp qword ptr [r12+X_PROP],0
+    je .Lenter
     mov rdi,r12
     lea rsi,[rip+.Lhidden]
     call xmlHasProp@PLT
@@ -750,10 +1086,13 @@ markup_document:
     mov esi,r13d
     mov edx,r15d
     call .Lboundary
+    cmp qword ptr [r12+X_PROP],0
+    je .Lno_anchor
     mov rdi,rbx
     mov rsi,r12
     mov edx,r15d
     call .Lanchor
+.Lno_anchor:
     test r15d,T_PIC
     jnz .Lwalk_pic
     test r15d,T_LIST

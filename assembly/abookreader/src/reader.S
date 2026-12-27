@@ -28,6 +28,8 @@
 
 .bss
 .Lhas_picture: .zero 1
+.balign 4
+.Lfixed_zones: .zero 4
 
 .section .rodata
 .Lresize:      .asciz "Resize to 24×8 · q quits"
@@ -512,6 +514,9 @@
     mov r15d,8
     mov r8d,10
 .Ljacket_ready:
+    /* Reserve the usual height while the worker computes the rail PNG. */
+    cmp dword ptr [rip+fast_side_pending],0
+    jne .Ljacket_labels
     mov [rsp+20],r8d
     mov esi,ID_SIDE
     mov edx,2
@@ -729,10 +734,6 @@
     mov r8d,Z_LINE
     mov r9d,r14d
     call .Lreader_zone
-    mov rax,[rip+current_ch]
-    mov rax,[rax+C_STYLES]
-    cmp dword ptr [rax+PA_LEN],0
-    jne .Lgather
     mov rax,[rip+marks]
     test rax,rax
     jz .Lactive_test
@@ -742,6 +743,65 @@
     mov eax,[rip+sel_end]
     or eax,[rip+hit_end]
     jnz .Lgather
+    mov rax,[rip+current_ch]
+    mov rax,[rax+C_STYLES]
+    cmp dword ptr [rax+PA_LEN],0
+    je .Lplain_row
+    /* A styled chapter need not mean a styled line. Reuse the same
+     * ordered search as the tint pass and reject any possible overlap. */
+    call .Lspan_seek
+    cmp r8d,r11d
+    jae .Ltest_plain
+    mov rax,[r10+8*r8]
+    mov ecx,[rax+S_BLOCK]
+    cmp ecx,[rbx+L_BLOCK]
+    jne .Ltest_plain
+    mov edi,[rax+S_FROM]
+    cmp edi,[rbx+L_TO]
+    jb .Lgather
+.Ltest_plain:
+    /* Preserve the full path for combining or zero-width characters,
+     * controls and clipped rows. Only unambiguous printable ASCII here. */
+    mov eax,[rbx+L_FROM]
+    mov edx,[rbx+L_TO]
+    cmp byte ptr [r12+rdx],0
+    js .Lgather
+    sub edx,eax
+    cmp edx,[rsp+12]
+    jg .Lgather
+    lea rdi,[r12+rax]
+    cmp edx,16
+    jb .Lrow_tail
+    mov eax,0x20202020
+    movd xmm2,eax
+    pshufd xmm2,xmm2,0
+    mov eax,0x7f7f7f7f
+    movd xmm3,eax
+    pshufd xmm3,xmm3,0
+.Lrow_group:
+    movdqu xmm0,[rdi]
+    movdqa xmm1,xmm2
+    pcmpgtb xmm1,xmm0
+    pcmpeqb xmm0,xmm3
+    por xmm0,xmm1
+    pmovmskb eax,xmm0
+    test eax,eax
+    jnz .Lgather
+    add rdi,16
+    sub edx,16
+    cmp edx,16
+    jae .Lrow_group
+.Lrow_tail:
+    test edx,edx
+    jz .Lplain_row
+    movzx eax,byte ptr [rdi]
+    sub eax,32
+    cmp eax,94
+    ja .Lgather
+    inc rdi
+    dec edx
+    jmp .Lrow_tail
+.Lplain_row:
     mov edi,[rsp+8]
     mov esi,r13d
     mov edx,[rsp+12]
@@ -810,6 +870,9 @@
     /* Emphasis spans from the parser are in document order and do not
      * overlap. Find the first one ending after this line's start. */
 .Lspans:
+    call .Lspan_seek
+    jmp .Lspan_loop
+.Lspan_seek:
     mov rax,[rip+current_ch]
     mov rax,[rax+C_STYLES]
     mov r10,[rax+PA_DATA]
@@ -818,7 +881,7 @@
     mov r9d,r11d
 .Lbisect:
     cmp r8d,r9d
-    jae .Lspan_loop
+    jae .Lspan_ret
     lea eax,[r8+r9]
     shr eax,1
     mov rdx,[r10+8*rax]
@@ -835,6 +898,8 @@
 .Lafter:
     mov r9d,eax
     jmp .Lbisect
+.Lspan_ret:
+    ret
 .Lspan_loop:
     cmp r8d,r11d
     jae .Lmarks_start
@@ -1102,6 +1167,8 @@ reader_render:
     call .Lrail
 .Lbody:
     call .Lheading
+    mov eax,[rip+zone_count]
+    mov [rip+.Lfixed_zones],eax
     call .Lprose
     mov edi,[rsp]
     add rsp,8
@@ -1356,3 +1423,23 @@ image_render:
 .Lview_end:
     done
 .size image_render,.-image_render
+
+/* No page controls above the first line change on an ordinary turn
+ * within a text chapter and the same TOC entry. Retain their hit zones. */
+.text
+.globl next_paint_page
+.hidden next_paint_page
+next_paint_page:
+    push rbx
+    mov eax,[rip+.Lfixed_zones]
+    mov [rip+zone_count],eax
+    call fast_begin_delta
+    call next_clear_page
+    call .Lbookmark_count
+    mov ebx,edx
+    call .Lprose
+    mov edi,ebx
+    call .Lstatus
+    call reader_footer
+    pop rbx
+    jmp present

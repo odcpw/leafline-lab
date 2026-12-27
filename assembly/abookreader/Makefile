@@ -1,12 +1,11 @@
 # GNU Make, gcc, GNU binutils, Linux x86-64
 .DEFAULT_GOAL := all
 .DELETE_ON_ERROR:
-.PHONY: all system full next static
-all: system full next
+.PHONY: all system full static
+all: system full
 system: bin/system
 full: bin/full
-next: bin/next
-static: full next
+static: full
 
 include ../asuite/reader.mk
 
@@ -18,38 +17,28 @@ pkgs := glib-2.0 gobject-2.0 gio-2.0 libzip libxml-2.0 json-c \
 	sqlite3 libpcre2-8 icu-uc
 
 sources := $(sort $(wildcard src/*.S))
-base := $(patsubst src/%.S,build/base/%.o,$(sources))
-optimized := $(sort $(patsubst build/base/%,build/next/%,$(base)) build/next/covers.o)
+app := $(patsubst src/%.S,build/app/%.o,$(sources))
 icu := ../asuite/deps/abi/include
-# On ICU 78, both links use the exact same 27 object files.
-# Other ICU majors require the host's symbol suffix in two objects only.
-system_objects := $(base)
+# On ICU 78 both links consume exactly the same application objects.
+# Other ICU majors need the host symbol suffix in two objects only.
+system_objects := $(app)
 ifneq ($(shell pkg-config --modversion icu-uc 2>/dev/null | cut -d. -f1),78)
-system_objects := $(subst build/base/search.o,build/system/search.o,$(subst build/base/desktop.o,build/system/desktop.o,$(base)))
+system_objects := $(subst build/app/search.o,build/system/search.o,$(subst build/app/desktop.o,build/system/desktop.o,$(app)))
 endif
-build/base/%.o: src/%.S $(wildcard src/*.inc) $(icu)/unicode/uvernum.h Makefile
+build/app/%.o: src/%.S $(wildcard src/*.inc) $(icu)/unicode/uvernum.h Makefile
 	@mkdir -p $(@D)
 	@$(CC) $(asm) -fPIE -Isrc -I$(icu) -c $< -o $@
 build/system/%.o: src/%.S $(wildcard src/*.inc) Makefile
 	@mkdir -p $(@D)
 	@$(CC) $(asm) -fPIE -Isrc $$(pkg-config --cflags icu-uc) -c $< -o $@
-
-# Apply only the application optimizations to an independent staging copy.
-build/staged: $(sources) $(wildcard src/*.inc next/*.S next/*.inc) next/reader.patch Makefile
-	@mkdir -p build/src
-	@cp src/*.S src/*.inc next/*.S next/*.inc build/src/
-	@patch -s -d build/src -p1 --batch --forward --fuzz=0 < next/reader.patch
-	@touch $@
-build/next/%.o: build/staged $(icu)/unicode/uvernum.h Makefile
+build/system/adapter.o: system.S src/abi.inc Makefile
 	@mkdir -p $(@D)
-	@$(CC) $(asm) -fPIE -Ibuild/src -I$(icu) -c build/src/$*.S -o $@
+	@$(CC) $(asm) -fPIE -Isrc -c $< -o $@
 
-build/system.debug: $(system_objects)
+build/system.debug: $(system_objects) build/system/adapter.o
 	@pkg-config --print-errors --exists $(pkgs)
-	@$(CC) -pie $(link) -o $@ $^ $$(pkg-config --libs $(pkgs)) -pthread -lm
-build/full.debug: $(base) $(suite_libs)
-build/next.debug: $(optimized) $(suite_libs)
-build/full.debug build/next.debug:
+	@$(CC) -pie $(link) -Wl,--wrap=zip_stat,-Map=$@.map -o $@ $^ $$(pkg-config --libs $(pkgs)) -pthread -lm
+build/full.debug: $(app) $(suite_libs)
 	@$(CC) $(static_link) $(link) -Wl,-Map=$@.map -o $@ $(filter %.o,$^) $(suite_flags)
 	@LC_ALL=C readelf -Wld $@ > $@.elf
 	@! grep -Eq 'INTERP|NEEDED|TEXTREL|RWE' $@.elf
@@ -68,9 +57,18 @@ bin/%: build/%.debug | $(sample)
 .PHONY: check
 check: all
 	@set -eu; ulimit -c 0; \
-	for reader in bin/system bin/full bin/next; do \
+	for reader in bin/system bin/full; do \
 		echo "Testing $$reader"; \
 		for suite in cli terminal parity interactions scenarios; do \
 			python3 -EB tests/$$suite.py $$reader; \
 		done; \
 	done
+
+# A separate static executable records cross-object entries. No probe code
+# is assembled or linked by the ordinary build, checks or benchmark.
+.PHONY: observe
+observe: build/full.debug
+	@python3 -IB tests/observe.py prepare
+	@$(CC) $(static_link) $(link) -Wl,@build/observe.args -o build/observe $(app) build/observe.S $(suite_flags)
+	@python3 -IB tests/observe.py run > build/observed.md
+	@cat build/observed.md

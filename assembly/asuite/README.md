@@ -1,10 +1,10 @@
 # ASuite reader components
 
-This is the production source subset from ASuite's optimized `next` reader
-tree. [reader.mk](reader.mk) assembles 37 private dependency archives plus
+[reader.mk](reader.mk) assembles 37 private dependency archives plus
 `libasuite.a` for ZIP, DEFLATE, checksums, Base64 and linker adapters. The
-[reader build](../abookreader/Makefile) uses these inputs for both static
-executables. The linker maps are in `assembly/abookreader/build/*.debug.map`.
+[reader build](../abookreader/Makefile) uses these inputs for the static
+executable. See the [observed calls](../OBSERVED.md) and the generated
+linker maps in `assembly/abookreader/build/*.debug.map`.
 
 The code implements the specific interfaces used by this application.
 Object layouts, ownership, supported codecs, SQL strings and runtime

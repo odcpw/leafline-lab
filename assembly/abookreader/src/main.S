@@ -247,6 +247,11 @@ proc canonical_book
     test eax,eax
     jz 2f
     mov rdi,rbx
+    cmp dword ptr [rip+preview],0
+    jne .Lopen_preview
+    call fast_open
+    jmp 2f
+.Lopen_preview:
     call book_open
 2:  mov rdi,rbx
     mov rbx,rax

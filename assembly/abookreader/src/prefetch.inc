@@ -1,9 +1,10 @@
 /* Small lookahead for the foreground opener. While the cover member is
  * inflated & localized, one worker reads a prefix of the spine. It can
- * only see immutable manifest attributes, names, and ASuite's read-only
- * pread-based ZIP handle. It cannot publish model data. Join before
+ * only see immutable manifest attributes, names, and the archive. The
+ * system adapter locks libzip calls. ASuite uses independent pread calls.
+ * The worker cannot publish model data. Join before
  * consuming even the first byte. Plain chapters can be pre-parsed;
- * the real stage still owns budgets, spine order and all publishing. Do NOT use with a system zip handle.
+ * the real stage still owns budgets, spine order and all publishing.
  *
  * Even for a pathological OPF, inspect at most 128 siblings, retain at
  * most 32 unique text entries, at most 2 MiB plain and 4 MiB compressed.

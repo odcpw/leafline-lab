@@ -21,6 +21,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "assets/the-wind-in-the-willows.epub"
 CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
+PARTIAL_CSI = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*)?\Z")
 TIMEOUT = 12
 
 
@@ -38,6 +39,8 @@ def receive(fd, expected=None, respond=False):
     """Wait for newly painted text, or for the slave to close after quit."""
     deadline = time.monotonic() + TIMEOUT
     data = bytearray()
+    marker = expected.encode() if expected is not None else None
+    pending = visible = b""
     # Optional benchmark fixture: a 256-color terminal without RGB or
     # synchronized-output support. Answer each complete query exactly once.
     replies = {
@@ -62,8 +65,17 @@ def receive(fd, expected=None, respond=False):
         for query in list(replies):
             if query in data:
                 os.write(fd, replies.pop(query))
-        if expected is not None and expected.encode() in CSI.sub(b"", data):
-            return data
+        if marker is not None:
+            # A full-size cover can span thousands of reads. Scan the new
+            # bytes once, carrying a partial CSI and any split marker.
+            fragment = pending + chunk
+            tail = PARTIAL_CSI.search(fragment)
+            end = tail.start() if tail else len(fragment)
+            pending = fragment[end:]
+            visible += CSI.sub(b"", fragment[:end])
+            if marker in visible:
+                return data
+            visible = visible[-len(marker):]
     raise AssertionError(f"excessive output while waiting for {expected!r}")
 
 
@@ -188,7 +200,7 @@ def exercise(exe, root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", nargs="?", type=Path, default=ROOT / "bin/next")
+    parser.add_argument("binary", nargs="?", type=Path, default=ROOT / "bin/full")
     binary = parser.parse_args().binary.resolve()
     with tempfile.TemporaryDirectory(prefix="aebookreader-pty-") as directory:
         exercise(binary, Path(directory).resolve())

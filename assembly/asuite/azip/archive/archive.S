@@ -913,9 +913,9 @@ az_fopen_index:
 /* Reader-only transfer of the *same verified allocation*, NUL-terminated
  * but not lengthened. Use the plain length returned by az_stat; the read-only
  * directory is immutable. A normal file handle still gets its 16-byte header. */
-.globl next_zip_take
-.hidden next_zip_take
-next_zip_take:
+.globl reader_zip_take
+.hidden reader_zip_take
+reader_zip_take:
     xor r10d,r10d
 .Lopen_member:
     test rdi, rdi

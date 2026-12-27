@@ -16,6 +16,9 @@
 .type uploads,@object
 wire:
 .Lwire:       .zero 8
+.Llastend:    .zero 8
+.Llastsgr:    .zero 4
+.balign 8
 uploads:
 .Luploads:    .zero 8
 .size wire,8
@@ -36,6 +39,10 @@ uploads:
 .Lpalette:    .zero 32
 /* Shared by the theme loader and draw_n; both run on the UI thread. */
 .Lscratch:    .zero RUN_BYTES+1
+/* One slot per distinct combination of ink / panel / attributes / selection.
+ * Slot +60: byte length, zero if not built for this palette. UI thread only. */
+.balign 64
+.Lstyles:     .zero 128*64
 .balign 8
 /* Cell = {u32 byte offset in wire, i32 byte count}. Nonpositive counts:
  * 0 space, -1 wide continuation, -2 horizontal rule. Extra blank sentinel. */
@@ -53,13 +60,21 @@ uploads:
 .Lframe:      .asciz "\033[?2026h"
 .Lclear:      .asciz "\033[2J"
 .Lfinish:     .asciz "\033[0m\033[?2026l"
-.Lposition:   .asciz "\033[%u;%uH\033[0m"
-.Lforeground: .asciz "\033[38;2;%u;%u;%um"
-.Lbackground: .asciz "\033[48;2;%u;%u;%um"
-.Lbold:       .asciz "\033[1m"
-.Litalic:     .asciz "\033[3m"
-.Lunderline:  .asciz "\033[4m"
-.Lreverse:    .asciz "\033[7m"
+/* Decimal triplets, padded on the right, followed by their byte count.
+ * All coordinates are clipped before this lookup; RGB channels fit too. */
+.balign 4
+.Ldecimal:
+.set .Lnum,0
+.rept MAX_COLS+1
+  .if .Lnum < 10
+    .byte '0'+.Lnum,0,0,1
+  .elseif .Lnum < 100
+    .byte '0'+.Lnum/10,'0'+.Lnum%10,0,2
+  .else
+    .byte '0'+.Lnum/100,'0'+.Lnum/10%10,'0'+.Lnum%10,3
+  .endif
+  .set .Lnum,.Lnum+1
+.endr
 .Lspaces:     .fill MAX_COLS,1,32
 .Lrules:
 .rept MAX_COLS
@@ -203,6 +218,10 @@ theme_tick:
     mov rsi,rsp
     mov ecx,4
     rep movsq
+    lea rdi,[rip+.Lstyles]
+    xor eax,eax
+    mov ecx,128*64/8
+    rep stosq
     mov eax,1
 .Ltick_done:
     add rsp,40
@@ -426,81 +445,170 @@ bg_rgb:
     ret
 .size bg_rgb,.-bg_rgb
 
-/* Append one RGB SGR. edi packed RGB, rsi format. */
-.Lsgr:
-    movzx r8d,dil
-    mov ecx,edi
-    shr ecx,8
-    and ecx,255
-    mov edx,edi
-    shr edx,16
-    mov rdi,[rip+.Lwire]
-    xor eax,eax
-    jmp g_string_append_printf@PLT
+/* Append a decimal parameter followed by one delimiter to rdi. Each
+ * four-byte store fits in the padded destination, including the last. */
+.macro param idx, delimiter
+    mov eax,[r10+\idx*4]
+    mov [rdi],eax
+    shr eax,24
+    mov byte ptr [rdi+rax],\delimiter
+    lea rdi,[rdi+rax+1]
+.endm
 
-/* Set cursor and all rendition state explicitly. An intervening Kitty run
- * or a previous italic span cannot leak state into the next draw. */
-.Lcursor:
-    push rbx
-    mov ebx,edx
-    lea ecx,[rdi+1]
-    lea edx,[rsi+1]
-    mov rdi,[rip+.Lwire]
-    lea rsi,[rip+.Lposition]
-    xor eax,eax
-    call g_string_append_printf@PLT
-    cmp dword ptr [rip+.Lpalette+MONO],0
+/* Append RGB channels from ecx after ESC [ 3 or ESC [ 4. */
+.Lrgb:
+    mov dword ptr [rdi+3],0x3b323b38   /* 8;2; */
+    add rdi,7
+    movzx edx,cx
+    shr ecx,16
+    param rcx,59
+    movzx ecx,dh
+    param rcx,59
+    movzx ecx,dl
+    param rcx,'m'
+    ret
+
+/* Build the complete SGR suffix on the first use of a style. At most
+ * 4 reset + 2*19 RGB + 3*4 attributes = 54 bytes (mono is shorter). */
+.Lmake_style:
+    sub rsp,8
+    mov rdi,r8
+    mov dword ptr [rdi],0x6d305b1b    /* reset */
+    add rdi,4
+    lea rsi,[rip+.Lpalette]
+    cmp dword ptr [rsi+MONO],0
     jne .Lmono_style
-    mov edi,ebx
-    call .Lbg
-    mov edi,eax
-    lea rsi,[rip+.Lbackground]
-    call .Lsgr
-    mov eax,ebx
+    mov ecx,[rsi+PAPER_RGB]
+    test r9d,PANEL
+    cmovnz ecx,[rsi+PANEL_RGB]
+    test r9d,SEL
+    cmovnz ecx,[rsi+SEL_RGB]
+    mov dword ptr [rdi],0x00345b1b    /* ESC [ 4 */
+    call .Lrgb
+    mov eax,r9d
     and eax,3
+    mov ecx,[rsi+rax*4]
+    mov dword ptr [rdi],0x00335b1b    /* ESC [ 3 */
+    call .Lrgb
     /* Default selected rows are bold. A text selection is underlined
      * instead; explicit byline/progress inks keep their own styling. */
-    test ebx,SEL
-    jz .Lnormal_ink
-    test ebx,UNDER|3
-    jnz .Lnormal_ink
-    or ebx,BOLD
-.Lnormal_ink:
-    lea rcx,[rip+.Lpalette]
-    mov edi,[rcx+rax*4]
-    lea rsi,[rip+.Lforeground]
-    call .Lsgr
+    test r9d,SEL
+    jz .Lattrs
+    test r9d,UNDER|3
+    jnz .Lattrs
+    or r9d,BOLD
     jmp .Lattrs
 .Lmono_style:
-    test ebx,SEL
+    test r9d,SEL
     jz .Lattrs
-    mov rdi,[rip+.Lwire]
-    lea rsi,[rip+.Lreverse]
-    call g_string_append@PLT
+    mov dword ptr [rdi],0x6d375b1b    /* reverse */
+    add rdi,4
 .Lattrs:
-    test ebx,BOLD
+    test r9d,BOLD
     jz .Lnot_bold
-    mov rdi,[rip+.Lwire]
-    lea rsi,[rip+.Lbold]
-    call g_string_append@PLT
+    mov dword ptr [rdi],0x6d315b1b
+    add rdi,4
 .Lnot_bold:
-    test ebx,ITALIC
+    test r9d,ITALIC
     jz .Lnot_italic
-    mov rdi,[rip+.Lwire]
-    lea rsi,[rip+.Litalic]
-    call g_string_append@PLT
+    mov dword ptr [rdi],0x6d335b1b
+    add rdi,4
 .Lnot_italic:
-    test ebx,UNDER
-    jz .Lcursor_done
-    mov rdi,[rip+.Lwire]
-    lea rsi,[rip+.Lunderline]
-    call g_string_append@PLT
-.Lcursor_done:
-    pop rbx
+    test r9d,UNDER
+    jz .Lstyle_done
+    mov dword ptr [rdi],0x6d345b1b
+    add rdi,4
+.Lstyle_done:
+    sub rdi,r8
+    mov [r8+60],edi
+    add rsp,8
     ret
+
+/* One complete interactive command: x,y,style,bytes,count. bytes is
+ * independent of wire. Use the GString's checked spare capacity for CUP
+ * (<=10), a padded style (64), payload (<=65536) and NUL. Otherwise
+ * fall back to the two ordinary appends, even at a Kitty-induced boundary. */
+.Lcursor:
+    sub rsp,104
+    mov [rsp+80],rcx
+    mov [rsp+88],r8
+    mov r10,[rip+.Lwire]
+    mov rax,[r10+8]                   /* length < MAX_WIRE */
+    mov [rsp+72],rax
+    lea rcx,[rax+r8+74]
+    add rax,[r10]
+    cmp rcx,[r10+16]
+    cmovae rax,rsp
+    mov [rsp+96],rax
+    lea r10,[rip+.Ldecimal+4]          /* zero-based positions -> one-based */
+    mov word ptr [rax],0x5b1b
+    mov ecx,edi
+    lea rdi,[rax+2]
+    param rsi,59
+    param rcx,'H'
+    /* CUP preserves SGR. A Kitty placeholder can emit its own style
+     * directly into the wire, so require an exact end-position match. */
+    mov rax,[rsp+72]
+    cmp rax,[rip+.Llastend]
+    jne .Lneed_style
+    cmp edx,[rip+.Llastsgr]
+    je .Lwith_style
+.Lneed_style:
+    mov [rip+.Llastsgr],edx
+    mov r11,rdi
+    mov r9d,edx
+    mov eax,edx
+    and edx,3
+    and eax,PANEL|BOLD|ITALIC|UNDER|SEL
+    lea eax,[rax+rdx*4]               /* skip the two unused style bits */
+    shl eax,4
+    lea r8,[rip+.Lstyles]
+    add r8,rax
+    cmp dword ptr [r8+60],0
+    jne .Lstyle_hit
+    sub r10,4                          /* RGB components start at zero */
+    call .Lmake_style
+.Lstyle_hit:
+    movdqa xmm0,[r8]
+    movdqa xmm1,[r8+16]
+    movdqa xmm2,[r8+32]
+    movdqa xmm3,[r8+48]
+    movdqu [r11],xmm0
+    movdqu [r11+16],xmm1
+    movdqu [r11+32],xmm2
+    movdqu [r11+48],xmm3
+    mov eax,[r8+60]
+    lea rdi,[r11+rax]                 /* payload destination */
+.Lwith_style:
+    cmp [rsp+96],rsp
+    je .Lgrow_wire
+    mov rsi,[rsp+80]
+    mov rdx,[rsp+88]
+    mov rcx,[rip+.Lwire]
+    lea rax,[rdi+rdx]
+    mov byte ptr [rax],0
+    sub rax,[rcx]
+    mov [rcx+8],rax
+    mov [rip+.Llastend],rax
+    add rsp,104
+    jmp memcpy@PLT
+.Lgrow_wire:
+    mov qword ptr [rip+.Llastend],-1
+    mov rdx,rdi
+    sub rdx,rsp
+    mov rsi,rsp
+    mov rdi,[rip+.Lwire]
+    call g_string_append_len@PLT
+    mov rdi,[rip+.Lwire]
+    mov rsi,[rsp+80]
+    mov rdx,[rsp+88]
+    add rsp,104
+    jmp g_string_append_len@PLT
+.purgem param
 
 .type begin_frame,@function
 begin_frame:
+    mov qword ptr [rip+.Llastend],-1
     sub rsp,8
     mov rdi,[rip+.Lwire]
     xor esi,esi
@@ -542,12 +650,31 @@ begin_frame:
     xor edi,edi
     xor esi,esi
     xor edx,edx
-    call .Lcursor
+    lea rcx,[rip+.Lclear]
+    mov r8d,4
+    add rsp,8
+    jmp .Lcursor
+.size begin_frame,.-begin_frame
+
+/* Keep the last interactive geometry. Start a synchronized update, but
+ * don't reset the whole display or replay a page that hasn't changed. */
+.globl fast_begin_delta
+.hidden fast_begin_delta
+.type fast_begin_delta,@function
+fast_begin_delta:
+    mov qword ptr [rip+.Llastend],-1
+    sub rsp,8
+    mov rdi,[rip+.Luploads]
+    xor esi,esi
+    call g_string_truncate@PLT
     mov rdi,[rip+.Lwire]
-    lea rsi,[rip+.Lclear]
+    xor esi,esi
+    call g_string_truncate@PLT
+    mov rdi,[rip+.Lwire]
+    lea rsi,[rip+.Lframe]
     add rsp,8
     jmp g_string_append@PLT
-.size begin_frame,.-begin_frame
+.size fast_begin_delta,.-fast_begin_delta
 
 /* Clear a clipped preview run at (edi,esi) of edx cells. Erasing ANY part of
  * a wide grapheme also erases the other half; return original start in rax. */
@@ -575,6 +702,24 @@ begin_frame:
     xor eax,eax
     rep stosq
     mov rax,rdx
+    ret
+
+/* Place a non-empty, clipped ASCII span: repair wide-cell edges once,
+ * then install contiguous offset/one-byte entries. .Lerase uses only
+ * rax,rcx,rdx,rdi,rsi. r8d is the wire offset. */
+.Lascii_cells:
+    sub rsp,8
+    mov r9d,edx
+    call .Lerase
+    mov edx,r8d
+    bts rdx,32
+.Lascii_grid:
+    mov [rax],rdx
+    inc rdx
+    add rax,8
+    dec r9d
+    jnz .Lascii_grid
+    add rsp,8
     ret
 
 .type rule,@function
@@ -646,16 +791,14 @@ fill:
     cmp qword ptr [rax+8],MAX_WIRE
     jae .Lrect_done
     mov edx,r14d
-    call .Lcursor
-    mov rdi,[rip+.Lwire]
-    mov edx,r12d
-    lea rsi,[rip+.Lspaces]
+    mov r8d,r12d
+    lea rcx,[rip+.Lspaces]
     test r15d,r15d
     jz .Lrect_append
-    lea rsi,[rip+.Lrules]
-    lea edx,[r12+r12*2]
+    lea rcx,[rip+.Lrules]
+    lea r8d,[r12+r12*2]
 .Lrect_append:
-    call g_string_append_len@PLT
+    call .Lcursor
 .Lrect_next:
     inc ebp
     cmp ebp,r13d
@@ -799,10 +942,134 @@ draw_n:
     mov ebp,esi                     /* row */
     mov r12d,edx                    /* exclusive end column */
     mov r13d,r8d                    /* style */
-    mov rdi,rcx
+    mov r14,rcx
     mov esi,RUN_BYTES
     cmp r9d,esi
     cmovb esi,r9d
+    mov [rsp],esi
+    /* A clean, simple span can be checked and fitted in one pass. Even
+     * draw_n accepts early NUL, so issue no loads past it. Keep the copy
+     * through scratch for wire aliases and for left-clipped runs. */
+    test ebx,ebx
+    js .Lnormal
+    sub rcx,rax
+    cmp rcx,24
+    jb .Lnormal
+    mov rcx,r14
+    sub rcx,[rax]
+    cmp rcx,[rax+16]
+    jb .Lnormal
+    xor r15d,r15d
+    sub edx,ebx                       /* byte limit assuming ASCII */
+.Lsimple_limit:
+    cmp edx,esi
+    cmova edx,esi
+    lea ecx,[rdx-3]
+    cmp r15d,ecx
+    jge .Lsimple_ascii
+.Lsimple_four:
+    .rept 4
+    movzx eax,byte ptr [r14+r15]
+    sub eax,32
+    cmp eax,94
+    ja .Lsimple_other
+    inc r15d
+    .endr
+    cmp r15d,ecx
+    jl .Lsimple_four
+    cmp r15d,edx
+    jae .Lsimple_edge
+.Lsimple_ascii:
+    movzx eax,byte ptr [r14+r15]
+    sub eax,32
+    cmp eax,94
+    ja .Lsimple_other
+    inc r15d
+    cmp r15d,edx
+    jb .Lsimple_ascii
+.Lsimple_edge:
+    /* On clipping, one more ASCII byte (including NUL or a control
+     * replaced with space) guarantees a break. Even a full line might
+     * still take combining marks, selectors or zero-width clusters. */
+    cmp r15d,esi
+    jae .Lsimple_fit
+    cmp byte ptr [r14+r15],0
+    js .Lsimple_utf8
+.Lsimple_fit:
+    test r15d,r15d
+    jz .Ldraw_done
+    cmp dword ptr [rip+.Lplain],0
+    je .Lemit_run
+    /* Plain fast path contains only ASCII. */
+    mov edi,ebx
+    mov esi,ebp
+    mov edx,r15d
+    mov r8,[rip+.Lwire]
+    mov r8d,[r8+8]
+    call .Lascii_cells
+    mov rdi,[rip+.Lwire]
+    mov rsi,r14
+    mov edx,r15d
+    call g_string_append_len@PLT
+    jmp .Ldraw_done
+.Lsimple_other:
+    add eax,32
+    jz .Lsimple_fit
+    cmp eax,128
+    jb .Lnormal
+.Lsimple_utf8:
+    cmp dword ptr [rip+.Lplain],0
+    jne .Lnormal
+    /* Non-ASCII: require canonical UTF-8 and exclude all special cases
+     * of .Lsanitize. Match only independent, positive-width graphemes:
+     * utf8proc GCB=Other, InCB=None. All other classes restart on the
+     * original path, so no guessed boundary survives a combining mark. */
+    mov [rsp+4],edx
+    lea rdi,[r14+r15]
+    sub esi,r15d
+    call g_utf8_get_char_validated@PLT
+    cmp eax,0xa0
+    jl .Lnormal
+    cmp eax,0x61c
+    je .Lnormal
+    lea ecx,[rax-0x200e]
+    cmp ecx,1
+    jbe .Lnormal
+    lea ecx,[rax-0x2028]
+    cmp ecx,6
+    jbe .Lnormal
+    lea ecx,[rax-0x2066]
+    cmp ecx,3
+    jbe .Lnormal
+    mov edi,eax
+    call utf8proc_get_property@PLT
+    movzx ecx,word ptr [rax+20]
+    and ecx,0xff30                   /* GCB, InCB, width */
+    mov edx,[rsp+4]
+    cmp ecx,0x110
+    je .Lsimple_one
+    cmp ecx,0x120
+    jne .Lnormal
+    dec edx                          /* two-cell scalar */
+.Lsimple_one:
+    cmp r15d,edx                     /* no room; confirmed a break */
+    jae .Lsimple_fit
+    mov esi,[rsp]
+    movzx eax,byte ptr [r14+r15]
+    cmp eax,0xe0
+    sbb ecx,ecx
+    cmp eax,0xf0
+    sbb ecx,0                        /* -2, -1, 0 */
+    lea r15d,[r15+rcx+4]
+    lea edx,[rdx+rcx+3]              /* UTF-8 byte count minus one cell */
+    cmp r15d,edx
+    jae .Lsimple_edge
+    cmp r15d,esi
+    jb .Lsimple_limit
+    jmp .Lsimple_fit
+.Lnormal:
+    mov rdi,r14
+    mov esi,[rsp]
     call .Lsanitize
     test eax,eax
     jz .Ldraw_done
@@ -820,7 +1087,34 @@ draw_n:
     cmp byte ptr [r14],0
     js .Lcomplex
     cmp byte ptr [r14+1],0
-    jns .Lgot_cluster
+    js .Lcomplex
+    test ebx,ebx
+    js .Lgot_cluster
+    cmp dword ptr [rip+.Lplain],0
+    je .Ldraw_ansi
+    /* In a sanitized preview, batch only ASCII bytes that are followed
+     * by ASCII or NUL. Save a possible base for the grapheme scanner. */
+    mov edx,r12d
+    sub edx,ebx
+.Lmore_ascii:
+    cmp ecx,edx
+    jae .Lpreview_span
+    cmp byte ptr [r14+rcx],0
+    je .Lpreview_span
+    cmp byte ptr [r14+rcx+1],0
+    js .Lpreview_span
+    inc ecx
+    jmp .Lmore_ascii
+.Lpreview_span:
+    mov edi,ebx
+    mov esi,ebp
+    mov edx,ecx
+    mov r8d,r15d
+    add ebx,ecx
+    add r14,rcx
+    add r15d,ecx
+    call .Lascii_cells
+    jmp .Lwalk
 .Lcomplex:
     mov rdi,r14
     xor esi,esi
@@ -888,14 +1182,13 @@ draw_n:
     test eax,eax
     jle .Ldraw_done
     mov r15d,eax
+.Lemit_run:
     mov edi,ebx
     mov esi,ebp
     mov edx,r13d
+    mov rcx,r14
+    mov r8d,r15d
     call .Lcursor
-    mov rdi,[rip+.Lwire]
-    mov rsi,r14
-    mov edx,r15d
-    call g_string_append_len@PLT
 .Ldraw_done:
     add rsp,8
     pop r15
@@ -939,16 +1232,44 @@ draw_n:
     je .Ldump_next
     cmp edx,-2
     je .Ldump_rule
+    /* Adjacent grid cells often still address one contiguous slice of
+     * wire. Stop at any overwritten cell, continuation or row end. */
     mov esi,[r12]
+.Ldump_text_more:
+    cmp ebx,1
+    je .Ldump_text
+    lea eax,[rsi+rdx]
+    cmp [r12+8],eax
+    jne .Ldump_text
+    mov ecx,[r12+12]
+    test ecx,ecx
+    jle .Ldump_text
+    add edx,ecx
+    add r12,8
+    dec ebx
+    jmp .Ldump_text_more
+.Ldump_text:
     add rsi,r13
     jmp .Ldump_append
 .Ldump_space:
     lea rsi,[rip+.Lspaces]
-    mov edx,1
-    jmp .Ldump_append
+    mov ecx,1
+    jmp .Ldump_repeat
 .Ldump_rule:
     lea rsi,[rip+.Lrules]
-    mov edx,3
+    mov ecx,3
+.Ldump_repeat:
+    mov eax,edx
+    mov edx,ecx
+.Ldump_more:
+    cmp ebx,1
+    je .Ldump_append
+    cmp [r12+12],eax
+    jne .Ldump_append
+    add edx,ecx
+    add r12,8
+    dec ebx
+    jmp .Ldump_more
 .Ldump_append:
     call g_string_append_len@PLT
 .Ldump_next:
@@ -1034,3 +1355,28 @@ present:
     pop rbx
     ret
 .size present,.-present
+
+/* EL, in exactly the INK colors used for ED, preserves unchanged controls
+ * and the rail. Clear through status; footer covers itself separately. */
+.pushsection .rodata
+.Lerase_line: .ascii "\033[K"
+.popsection
+.text
+.globl next_clear_page
+.hidden next_clear_page
+next_clear_page:
+    push rbx
+    mov ebx,[rip+body_y]
+.Lturn_row:
+    mov edi,[rip+rail]
+    mov esi,ebx
+    xor edx,edx
+    lea rcx,[rip+.Lerase_line]
+    mov r8d,3
+    call .Lcursor
+    inc ebx
+    lea eax,[rbx+1]
+    cmp eax,[rip+rows]
+    jl .Lturn_row
+    pop rbx
+    ret

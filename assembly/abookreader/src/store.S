@@ -893,6 +893,23 @@ db_init:
     pop rbx
     jmp g_free@PLT
 
+/* UI thread only. Accept an owned cache path after a deferred startup
+ * thumbnail completes; save even if a checkpoint already happened. */
+.globl fast_store_thumb
+.hidden fast_store_thumb
+.type fast_store_thumb,@function
+fast_store_thumb:
+    mov rax,[rip+curvol]
+    mov rsi,[rax+V_THUMB]
+    mov [rax+V_THUMB],rdi
+    mov dword ptr [rax+VX_DIRTY],1
+    mov rdi,rsi
+    sub rsp,8
+    call g_free@PLT
+    add rsp,8
+    jmp changed@PLT
+.size fast_store_thumb,.-fast_store_thumb
+
 .globl db_enter
 .type db_enter,@function
 db_enter:

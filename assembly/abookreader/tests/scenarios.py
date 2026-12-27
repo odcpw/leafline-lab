@@ -5,7 +5,7 @@ from db import library
 from terminal import ROOT, SAMPLE, run
 
 
-APP = Path(sys.argv[1] if len(sys.argv)>1 else ROOT/'bin/next').resolve()
+APP = Path(sys.argv[1] if len(sys.argv)>1 else ROOT/'bin/full').resolve()
 ESC = '\x1b'
 RIGHT = ESC+'[C'
 DOWN = ESC+'[B'

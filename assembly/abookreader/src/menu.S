@@ -279,6 +279,9 @@ menu_accept:
 .equ HINT,    56                    /* borrowed string */
 .equ FRAME,   64
 
+.bss
+.balign 4
+.Loccupied: .zero 4
 .text
 .globl panel_render
 .type panel_render,@function
@@ -403,6 +406,45 @@ panel_render:
     jne .Lpaint
     dec ecx
 .Lpaint:
+    /* Interactive FIND has a fixed box. On a pure edit only replace
+     * the header (scroll counter), input row and old occupied list rows.
+     * Empty lists have a one-line message. Footer is painted separately. */
+    cmp r12d, FIND
+    jne .Lpaint_box
+    mov eax,[rbx+COUNT]
+    cmp eax,[rip+page_len]
+    cmova eax,[rip+page_len]
+    imul eax,[rbx+STEP]
+    test eax,eax
+    jnz .Lremember_height
+    inc eax
+.Lremember_height:
+    mov r14d,[rip+.Loccupied]
+    mov [rip+.Loccupied],eax
+    cmp dword ptr [rip+fast_find_delta],0
+    je .Lpaint_box
+    inc esi
+    mov ecx,1
+    mov r8d,PANEL
+    call fill@PLT
+    mov edi,[rbx+X]
+    mov esi,[rbx+Y]
+    add esi,3
+    mov edx,[rbx+W]
+    mov ecx,1
+    mov r8d,PANEL
+    call fill@PLT
+    mov edi,[rbx+X]
+    mov esi,[rbx+Y]
+    add esi,5
+    mov edx,[rbx+W]
+    mov ecx,r14d
+    mov r8d,PANEL
+    call fill@PLT
+    call .Lheader
+    call .Linfo
+    jmp .Lbody_start
+.Lpaint_box:
     mov r8d, PANEL
     call fill@PLT
     mov edi, [rbx+X]
@@ -418,6 +460,7 @@ panel_render:
     mov edx, [rbx+WIDTH]
     mov ecx, PANEL+RULE
     call rule@PLT
+.Lbody_start:
     mov r14d, [rbx+Y]
     add r14d, 5                     /* first body row */
     cmp r12d, NOTE
@@ -461,6 +504,13 @@ panel_render:
     mov rax, [rip+choices]
     mov rax, [rax+PA_DATA]
     mov r15, [rax+r13*8]
+    cmp r12d,FIND
+    jne .Lrow_ready
+    cmp qword ptr [r15+O_LABEL],0
+    jne .Lrow_ready
+    mov rdi,r15
+    call fast_find_label@PLT
+.Lrow_ready:
     mov dword ptr [rbx+STYLE], PANEL
     cmp r13d, [rbx+ACTIVE]
     jne .Lordinary

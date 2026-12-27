@@ -97,7 +97,7 @@ def exercise(app, root):
 
 
 if __name__ == '__main__':
-    exe = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT/'bin/next').resolve()
+    exe = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT/'bin/full').resolve()
     with tempfile.TemporaryDirectory(prefix='be-actions-') as tmp:
         exercise(exe, Path(tmp))
     print('PTY: weak EPUB metadata, TOC fragments, context menu, clipboard, lookup, reveal, viewer, cover grid and shelf search passed')

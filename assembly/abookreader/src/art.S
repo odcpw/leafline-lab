@@ -48,6 +48,15 @@
 .Lpc:       .double 16.0
 .Lcm:       .double 37.79527559055118
 .Lmm:       .double 3.779527559055118
+.balign 16
+.Llower: .fill 16,1,32
+.LalphaStart: .fill 16,1,128-'a'
+.LalphaEnd: .fill 16,1,128+26
+.LdigitStart: .fill 16,1,128-'0'
+.LdigitEnd: .fill 16,1,128+10
+.Lplus: .fill 16,1,'+'
+.Lslash: .fill 16,1,'/'
+
 
 .text
 /* raster_probe(data, size, &{w,h}). No decoder allocation at probe time.
@@ -508,8 +517,46 @@
     add rbx, 8
     /* GLib skips invalid characters. Reject them here so the renderer
      * and the preflight must see exactly the same decoded image. */
-    mov rdi, rbx
-    xor ecx, ecx
+ /* Check uninterrupted runs of 16 alphabet bytes. Never read beyond
+  * the terminator. Fold case, bias ranges to -128 and compare signed. */
+ mov rdi,rbx
+ call strlen@PLT
+ mov rdi,rbx
+ movdqa xmm4,[rip+.LalphaEnd]
+ movdqa xmm5,[rip+.LdigitEnd]
+ movdqa xmm6,[rip+.Lplus]
+ movdqa xmm7,[rip+.Lslash]
+ cmp rax,16
+ jb .Lurirest
+.Luriblock:
+ movdqu xmm0,[rdi]
+ movdqa xmm1,xmm0
+ por xmm1,[rip+.Llower]
+ paddb xmm1,[rip+.LalphaStart]
+ movdqa xmm2,xmm4
+ pcmpgtb xmm2,xmm1
+ movdqa xmm1,xmm0
+ paddb xmm1,[rip+.LdigitStart]
+ movdqa xmm3,xmm5
+ pcmpgtb xmm3,xmm1
+ por xmm2,xmm3
+ movdqa xmm1,xmm0
+ pcmpeqb xmm1,xmm6
+ pcmpeqb xmm0,xmm7
+ por xmm0,xmm1
+ por xmm0,xmm2
+ pmovmskb ecx,xmm0
+ cmp ecx,65535
+ jne .Lurirest
+ add rdi,16
+ sub rax,16
+ cmp rax,16
+ jae .Luriblock
+.Lurirest:
+ /* Whitespace and padding (including all that follows) use the
+  * original grammar. The preceding count fits in the 12 MiB limit. */
+ mov rcx,rdi
+ sub rcx,rbx
     xor edx, edx
 .Lb64_next:
     movzx eax, byte ptr [rdi]
@@ -889,6 +936,13 @@ art_size:
     xor r15d, r15d
     mov r12d, esi
     mov r13d, edx
+    mov [rsp+40],rcx
+    test rcx,rcx
+    jz .Lnew_svg
+    mov rbx,[rcx]
+    test rbx,rbx
+    jnz .Lhave_svg
+.Lnew_svg:
     lea rsi, [rsp+32]
     call g_bytes_get_data@PLT
     mov rdi, rax
@@ -898,6 +952,11 @@ art_size:
     test rax, rax
     jz .Lsvg_return
     mov rbx, rax
+    mov rcx,[rsp+40]
+    test rcx,rcx
+    jz .Lhave_svg
+    mov [rcx],rbx
+.Lhave_svg:
     mov rdi, rbx
     movsd xmm0, [rip+.Ldpi]
     call rsvg_handle_set_dpi@PLT
@@ -925,8 +984,8 @@ art_size:
     mov rdi, rbx
     mov rsi, r13
     mov rdx, rsp
-    xor ecx, ecx
-    call rsvg_handle_render_document@PLT
+    mov rcx,[rsp+40]
+    call reader_svg_render
     test eax, eax
     jz .Lsvg_cleanup
     /* Opaque white under the entire drawing means no unpremultiplication.
@@ -952,6 +1011,8 @@ art_size:
     call cairo_destroy@PLT
     mov rdi, r12
     call cairo_surface_destroy@PLT
+    cmp qword ptr [rsp+40],0
+    jne .Lsvg_return
     mov rdi, rbx
     call g_object_unref@PLT
 .Lsvg_return:
@@ -972,6 +1033,7 @@ art_size:
 .equ PI_HEIGHT,  16
 .equ PI_FORMAT,  20
 .equ PI_FLAGS,   24
+.equ PI_WARNING, 32
 
 /* read_png(data, len, rgba, packed_wh) */
 .type .Lread_png,@function
@@ -1003,7 +1065,12 @@ art_size:
     xor ecx, ecx                               /* tightly packed */
     xor r8d, r8d
     call png_image_finish_read@PLT
-    mov r13d, eax
+    test eax,eax
+    jz .Lpng_free
+    mov r13d,1                              /* decoded */
+    cmp dword ptr [rsp+PI_WARNING],0
+    jne .Lpng_free
+    inc r13d                                /* decoded without warnings */
 .Lpng_free:
     mov rdi, rsp
     call png_image_free@PLT
@@ -1187,7 +1254,46 @@ art_size:
     pop rbx
     ret
 
-/* raster_png(bytes, w, h, kind, &wh). Request decoder-level scaling for
+/* After a full warning-free decode, a plain unscaled 8-bit PNG is
+ * already in Kitty's transfer format. Keep only RGB/RGBA, contiguous
+ * IDAT data and the canonical final IEND. Any metadata, colour profile,
+ * palette, animation, transparency chunk or trailing data requires a
+ * fresh encode. The source and the original dimensions were verified
+ * by .Lprobe_png and .Lread_png. */
+.Lplain_png:
+    cmp rsi,57                               /* signature, IHDR, IDAT, IEND */
+    jb .Lnot_plain
+    cmp byte ptr [rdi+24],8
+    jne .Lnot_plain
+    mov eax,[rdi+25]
+    and eax,~4                               /* 2 = RGB, 6 = RGBA */
+    cmp eax,2                                /* normal compression/filter, no interlace */
+    jne .Lnot_plain
+    lea rdx,[rdi+rsi-12]
+    cmp dword ptr [rdx],0
+    jne .Lnot_plain
+    mov rax,0x826042ae444e4549               /* IEND plus fixed chunk CRC */
+    cmp [rdx+4],rax
+    jne .Lnot_plain
+    add rdi,33
+.Lidat:
+    lea rax,[rdi+12]
+    cmp rax,rdx
+    ja .Lnot_plain
+    cmp dword ptr [rdi+4],0x54414449
+    jne .Lnot_plain
+    mov ecx,[rdi]
+    bswap ecx
+    lea rdi,[rax+rcx]
+    cmp rdi,rdx
+    jb .Lidat
+    sete al
+    ret
+.Lnot_plain:
+    xor eax,eax
+    ret
+
+/* raster_png(bytes, w, h, kind, &wh, kitty). Request decoder-level scaling for
  * e.g. progressive JPEG thumbnails; verify the result before encoding. */
 .type .Lraster_png,@function
 .Lraster_png:
@@ -1196,11 +1302,14 @@ art_size:
     push r13
     push r14
     push r15
-    sub rsp, 32
+    sub rsp, 48
     mov r12d, esi
     mov r13d, edx
     mov r14d, ecx
     xor r15d, r15d
+    test r9d,r9d
+    cmovne r9,rdi
+    mov [rsp+32],r9
     mov rax, [r8]
     mov [rsp+16], rax                          /* source dimensions */
     mov rsi, rsp
@@ -1267,11 +1376,61 @@ art_size:
     cmp r14d, ART_WEBP
     je .Ldecode_webp
     call .Lread_png
-    jmp .Ldecoded
+    test eax,eax
+    jz .Ldrop_pixels
+    test al,2
+    jz .Lgot_pixels
+    cmp qword ptr [rsp+32],0
+    je .Lgot_pixels
+    cmp [rsp+16],r12d
+    jne .Lgot_pixels
+    cmp [rsp+20],r13d
+    jne .Lgot_pixels
+    mov rdi,[rsp+8]
+    mov rsi,[rsp]
+    call .Lplain_png
+    test al,al
+    jz .Lgot_pixels
+    mov rdi,[rsp+32]
+    call g_bytes_ref@PLT
+    mov r15,rax
+    jmp .Ldrop_pixels
 .Ldecode_jpeg:
     mov r8, [rsp+16]
     call .Lread_jpeg
-    jmp .Ldecoded
+    test eax,eax
+    jz .Ldrop_pixels
+    cmp qword ptr [rsp+32],0
+    je .Lgot_pixels
+    cmp [rsp+24],r12d
+    jne .Lgot_pixels
+    cmp [rsp+28],r13d
+    jne .Lgot_pixels
+    /* JPEG is opaque. For unscaled interactive transfers, compact the
+     * disposable RGBA buffer to RGB before asking the same PNG writer
+     * to compress it. Each store ends at or before the source pixel's
+     * last byte. The next store replaces the extra byte. */
+    mov rdi,rbx
+    call gdk_pixbuf_get_pixels@PLT
+    mov rdi,rax
+    mov rsi,rax
+    mov rdx,rax
+    mov ecx,r12d
+    imul ecx,r13d
+.Lpack_rgb:
+    mov eax,[rsi]
+    mov [rdx],eax
+    add rsi,4
+    add rdx,3
+    dec ecx
+    jnz .Lpack_rgb
+    mov esi,r12d
+    mov edx,r13d
+    lea ecx,[r12+r12*2]
+    mov r8d,2                              /* PNG_FORMAT_RGB */
+    call .Lwrite_png
+    mov r15,rax
+    jmp .Ldrop_pixels
 .Ldecode_webp:
     shl ecx, 2
     mov r8d, ecx
@@ -1319,7 +1478,7 @@ art_size:
     call g_object_unref@PLT
 .Lraster_return:
     mov rax, r15
-    add rsp, 32
+    add rsp, 48
     pop r15
     pop r14
     pop r13
@@ -1327,9 +1486,22 @@ art_size:
     pop rbx
     ret
 
+.globl art_kitty_png
+.hidden art_kitty_png
+.type art_kitty_png,@function
+art_kitty_png:
+    xor ecx,ecx
+    mov r8d,1
+    jmp .Lstart_png
 .globl art_png
 .type art_png,@function
 art_png:
+    xor ecx,ecx
+.globl next_art_png
+.hidden next_art_png
+next_art_png:
+    xor r8d,r8d
+.Lstart_png:
     test esi, esi
     jle .Lno_size
     test edx, edx
@@ -1338,13 +1510,25 @@ art_png:
     push r12
     push r13
     push r14
-    sub rsp, 8
+    sub rsp, 24
+    mov [rsp+8],rcx
+    mov [rsp+16],r8d
     mov rbx, rdi
     mov r12d, esi
     mov r13d, edx
+    test rcx,rcx
+    jz .Lcheck_input
+    cmp qword ptr [rcx],0
+    je .Lcheck_input
+    mov rax,[rcx+40]
+    mov [rsp],rax
+    mov eax,ART_SVG
+    jmp .Lchecked_input
+.Lcheck_input:
     mov rsi, rsp
     mov edx, 1
     call .Lprepare
+.Lchecked_input:
     test eax, eax
     jz .Lpng_return
     mov r14d, eax
@@ -1364,14 +1548,21 @@ art_png:
     mov esi, eax
     cmp r14d, ART_SVG
     jne .Lmake_raster
+    mov rcx,[rsp+8]
+    test rcx,rcx
+    jz .Lsingle_canvas
+    mov rax,[rsp]
+    mov [rcx+40],rax
+.Lsingle_canvas:
     call .Lrender_svg
     jmp .Lpng_return
 .Lmake_raster:
     mov ecx, r14d
     mov r8, rsp
+    mov r9d,[rsp+16]
     call .Lraster_png
 .Lpng_return:
-    add rsp, 8
+    add rsp, 24
     pop r14
     pop r13
     pop r12
@@ -1502,7 +1693,8 @@ art_png:
     push r13
     push r14
     push r15
-    sub rsp, 144
+    sub rsp, 160
+    mov [rsp+144],r8
     mov rbx, rdi
     mov r12, rsi
     mov r13d, edx
@@ -1614,7 +1806,8 @@ art_png:
     mov rdi, rbx
     mov esi, r13d
     mov edx, r14d
-    call art_png@PLT
+    mov rcx,[rsp+144]
+    call next_art_png
     test rax, rax
     jz .Lcache_free
     mov rbx, rax
@@ -1639,7 +1832,7 @@ art_png:
 .Lcache_bad:
     xor eax, eax
 .Lcache_return:
-    add rsp, 144
+    add rsp, 160
     pop r15
     pop r14
     pop r13
@@ -1650,6 +1843,10 @@ art_png:
 .globl thumb_save
 .type thumb_save,@function
 thumb_save:
+    xor r8d,r8d
+.globl next_thumb_save
+.hidden next_thumb_save
+next_thumb_save:
     sub rsp, 8
     lea rsi, [rip+.Lshelf]
     mov edx, 170
@@ -1667,6 +1864,7 @@ thumb_save:
 .globl art_export
 .type art_export,@function
 art_export:
+    xor r8d,r8d
     lea rsi, [rip+.Lcovers]
     mov edx, ART_EDGE
     mov ecx, ART_EDGE

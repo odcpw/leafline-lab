@@ -342,16 +342,42 @@ matches:
 
 /* A literal compiled once per query. The regex language (including inline
  * options and backslashes) is disabled; ovector indexes are source bytes. */
+/* FIND is synchronous on main. Avoid allocating and touching 20 KiB for
+ * every edit; all fields of every published result are written by .Lscan.
+ * ALLFIND (including cancelled workers) and acceptance have their own
+ * independently allocated jobs, never the main edit scratch area. */
+.bss
+.balign 64
+.Lscratch_job: .zero J_SIZE
+.text
 .Lprepare:
+    xor esi,esi
+    jmp .Lprepare_common
+.Lprepare_edit:
+    xor esi,esi
+    cmp dword ptr [rip+panel],FIND
+    sete sil
+.Lprepare_common:
     push rbx
     push r12
     push r13
     sub rsp,16
+    mov ebx,esi
     mov r12,rdi
     call .Ltrim
     test rax,rax
     jz .Lprep_out
     mov r13,rax
+    test ebx,ebx
+    jz .Lprep_heap
+    lea rbx,[rip+.Lscratch_job]
+    mov rdi,rbx
+    mov ecx,J_RESULTS/8
+    xor eax,eax
+    rep stosq
+    mov [rbx+J_TERM],r13
+    jmp .Lprep_re
+.Lprep_heap:
     mov edi,J_SIZE
     call g_malloc0@PLT
     mov rbx,rax
@@ -359,6 +385,7 @@ matches:
     mov rdi,r12
     call g_strdup@PLT
     mov [rbx+J_RAW],rax
+.Lprep_re:
     mov rdi,r13
     mov rsi,-1
     mov edx,PCRE2_LITERAL|PCRE2_UTF|PCRE2_CASELESS
@@ -435,7 +462,9 @@ matches:
     pop r13
     pop r12
     pop rbx
-    jmp g_free@PLT
+    lea rax,[rip+.Lscratch_job]
+    cmp rdi,rax
+    jne g_free@PLT
 .Lfree_ret:
     ret
 
@@ -460,7 +489,7 @@ matches:
     push r13
     push r14
     push r15
-    sub rsp,656
+    sub rsp,672
     mov rbx,rsp
     xor r14d,r14d                 /* left edge clipped */
     xor r15d,r15d                 /* right edge clipped */
@@ -505,7 +534,41 @@ matches:
     mov dword ptr [rsp+652],18
     /* Neutralize C0/DEL/C1 without changing the byte coordinates. */
     xor eax,eax
+    /* The surrounding text window is bounded, not necessarily ASCII.
+     * Skip 16 bytes unless C0, DEL or a possible C1 prefix is present. */
+    mov edx,0x20202020
+    movd xmm2,edx
+    pshufd xmm2,xmm2,0
+    mov edx,0x7f7f7f7f
+    movd xmm3,edx
+    pshufd xmm3,xmm3,0
+    mov edx,0xc2c2c2c2
+    movd xmm4,edx
+    pshufd xmm4,xmm4,0
 .Lsafe_loop:
+    lea edx,[rax+16]
+    cmp edx,r13d
+    ja .Lsafe_byte
+    movdqu xmm0,[rbx+rax]
+    movdqa xmm1,xmm0
+    pminub xmm1,xmm2
+    pcmpeqb xmm1,xmm2
+    movdqa xmm5,xmm0
+    pcmpeqb xmm5,xmm3
+    pcmpeqb xmm0,xmm4
+    por xmm0,xmm5
+    pandn xmm0,xmm1
+    pmovmskb ecx,xmm0
+    xor ecx,65535
+    jnz .Lsafe_at
+    mov eax,edx
+    cmp eax,r13d
+    jb .Lsafe_loop
+    jmp .Lsanitized
+.Lsafe_at:
+    bsf ecx,ecx
+    add eax,ecx
+.Lsafe_byte:
     movzx edx,byte ptr [rbx+rax]
     cmp dl,32
     jb .Lblank
@@ -523,6 +586,7 @@ matches:
     inc eax
     cmp eax,r13d
     jb .Lsafe_loop
+.Lsanitized:
     test r15d,r15d
     jz .Lcontext
     mov rdi,rbx
@@ -532,6 +596,17 @@ matches:
 .Lcontext:
     test r12d,r12d
     jz .Lleft_ready
+    /* C0/C1 bytes have been replaced. Two consecutive ASCII bytes
+     * guarantee a boundary between them, even after Unicode Prepend. */
+    cmp r12d,2
+    jb .Lcontext_complex
+    test word ptr [rbx+r12-2],0x8080
+    jnz .Lcontext_complex
+    dec dword ptr [rsp+652]
+    js .Lleft_ready
+    dec r12d
+    jmp .Lcontext
+.Lcontext_complex:
     mov rdi,rbx
     mov esi,r12d
     call prev_cluster@PLT
@@ -566,7 +641,7 @@ matches:
 .Lpreview_fit:
     mov [rsp+648],esi
     sub esi,r15d
-    call fit_bytes@PLT
+    call .Lfit_window
     test r15d,r15d
     jnz .Lpreview_cut
     cmp byte ptr [rbx+rax],0
@@ -575,27 +650,39 @@ matches:
     mov esi,[rsp+648]
     dec esi
     mov rdi,rbx
-    call fit_bytes@PLT
+    call .Lfit_window
 .Lpreview_cut:
     mov byte ptr [rbx+rax],0
 .Lpreview_copy:
-    lea rdi,[rip+.Lempty]
-    lea rdx,[rip+.Ldots]
+    /* fit_window already returned the exact byte count. Allocate once
+     * and copy just that prefix plus zero, one or two UTF-8 ellipses. */
+    mov r12d,eax
+    lea edi,[rax+1]
     test r14d,r14d
-    cmovnz rdi,rdx
+    jz 1f
+    add edi,3
+1:  test r15d,r15d
+    jz 2f
+    add edi,3
+2:  call g_malloc@PLT
+    mov rdi,rax
+    test r14d,r14d
+    jz 3f
+    mov dword ptr [rdi],0xa680e2
+    add rdi,3
+3:  mov ecx,r12d
     mov rsi,rbx
-    lea rax,[rip+.Lempty]
+    rep movsb
+    mov byte ptr [rdi],0
     test r15d,r15d
-    cmovz rdx,rax
-    xor ecx,ecx
-    xor eax,eax
-    call g_strconcat@PLT
+    jz .Lpreview_out
+    mov dword ptr [rdi],0xa680e2
     jmp .Lpreview_out
 .Lpreview_dots:
     lea rdi,[rip+.Ldots]
     call g_strdup@PLT
 .Lpreview_out:
-    add rsp,656
+    add rsp,672
     pop r15
     pop r14
     pop r13
@@ -603,10 +690,324 @@ matches:
     pop rbx
     ret
 
+/* NUL-terminated, sanitized excerpt inside the local scratch window.
+ * Up to 643 bytes + 16 spare bytes cover the final unaligned load. Stop
+ * before a grapheme that might have non-ASCII continuations. */
+.Lfit_window:
+    pxor xmm0,xmm0
+    xor ecx,ecx
+.Lfit_group:
+    movdqu xmm1,[rdi+rcx]
+    pcmpgtb xmm1,xmm0
+    pmovmskb eax,xmm1
+    xor eax,65535
+    jnz .Lfit_edge
+    add ecx,15
+    cmp ecx,esi
+    jb .Lfit_group
+    mov eax,esi
+    ret
+.Lfit_edge:
+    bsf eax,eax
+    add eax,ecx
+    cmp byte ptr [rdi+rax],0
+    jne .Lfit_non_ascii
+    cmp eax,esi
+    cmova eax,esi
+    ret
+.Lfit_non_ascii:
+    test eax,eax
+    je fit_bytes@PLT
+    dec eax
+    sub esi,eax
+    jbe .Lfit_limit
+    add rdi,rax
+    push rax
+    call fit_bytes@PLT
+    pop rcx
+    add eax,ecx
+    ret
+.Lfit_limit:
+    add eax,esi
+    ret
+
+/* Optional index, owned by main between idle/FIND and search_clear
+ * (which precedes dropping the active Book). Book chapters and their
+ * text are immutable. Never used for shelf work or on acceptance. */
+.equ FI_MAX_BLOCKS,16384
+.equ FI_MAX_BYTES,2097152
+.equ FI_TABLE,2048*8
+.equ FI_GROUP,FI_TABLE+64*32
+.bss
+.balign 8
+.Lfi_book: .zero 8
+.Lfi_base: .zero 8
+.Lfi_end:  .zero 8
+.text
+.Lfi_drop:
+    mov rdi,[rip+.Lfi_base]
+    mov qword ptr [rip+.Lfi_book],0
+    mov qword ptr [rip+.Lfi_base],0
+    mov qword ptr [rip+.Lfi_end],0
+    jmp g_free@PLT
+
+/* Low bytes of three simple-folded scalars, OR 32 (also folds ASCII
+ * capitals without branching; extra collisions are harmless). High
+ * product bits are independent of any preceding bytes in the window. */
+.macro fi_hash window
+    or al,32
+    shr \window,8
+    movzx eax,al
+    shl eax,16
+    or \window,eax
+    imul eax,\window,0x3779b100
+    shr eax,21
+.endm
+
+/* For three consecutive ASCII keys this gives exactly fi_hash. The low
+ * zero byte of the multiplier discards the fourth byte; the whole load is
+ * nonetheless in bounds. Independent windows avoid a loop-carried shift. */
+.macro fi_ascii offset
+    mov eax,[r14+\offset-2]
+    or eax,0x202020
+    imul eax,eax,0x3779b100
+    shr eax,21
+    or [rbx+rax*8],rbp
+.endm
+
+/* At most 576 KiB for a speculative index. A book over either idle
+ * limit gets another chance at the normal caps on explicit FIND. */
+.globl fast_find_idle
+.hidden fast_find_idle
+.type fast_find_idle,@function
+fast_find_idle:
+    mov esi,1
+    jmp .Lfi_try
+.Lfi_build:
+    xor esi,esi
+.Lfi_try:
+    mov rax,[rip+book]
+    cmp rax,[rip+.Lfi_book]
+    je .Lfi_return
+    push rbp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    /* Keep the bounded preflight lengths for vectorized UTF validation
+     * below. This scratch isn't retained with the index. */
+    sub rsp,40+4*FI_MAX_BLOCKS
+    mov [rsp+24],esi
+    call .Lfi_drop
+    mov rax,[rip+book]
+    mov [rip+.Lfi_book],rax          /* remember failed attempts too */
+    test rax,rax
+    jz .Lfi_done
+    mov r12,[rax+B_CHS]
+    mov ecx,FI_MAX_BLOCKS
+    mov ebp,FI_MAX_BYTES
+    cmp dword ptr [rsp+24],0
+    je .Lfi_bounds
+    mov ecx,2048
+    mov ebp,512*1024
+.Lfi_bounds:
+    mov [rsp+28],rcx
+    cmp [r12+PA_LEN],ecx
+    ja .Lfi_too_big
+    mov [rsp],r12
+    xor ebx,ebx
+    xor r13d,r13d
+    lea r14,[rsp+40]
+    mov [rsp+16],r14
+    /* Bound even the preflight: a single huge block must not stall
+     * opening an empty panel. Larger books use the normal scan. */
+.Lfi_count_ch:
+    cmp r13d,[r12+PA_LEN]
+    jae .Lfi_alloc
+    mov rax,[r12+PA_DATA]
+    mov rax,[rax+r13*8]
+    inc r13d
+    mov r14,[rax+C_BLOCKS]
+    mov eax,[r14+PA_LEN]
+    add rbx,rax
+    cmp rbx,[rsp+28]
+    ja .Lfi_too_big
+    xor r15d,r15d
+.Lfi_count_text:
+    cmp r15d,[r14+PA_LEN]
+    jae .Lfi_count_ch
+    mov rax,[r14+PA_DATA]
+    mov rdi,[rax+r15*8]
+    inc r15d
+    lea esi,[rbp+1]
+    call strnlen@PLT
+    sub ebp,eax
+    jb .Lfi_too_big
+    mov rdx,[rsp+16]
+    mov [rdx],eax
+    add qword ptr [rsp+16],4
+    jmp .Lfi_count_text
+.Lfi_alloc:
+    add ebx,63
+    shr ebx,6
+    jz .Lfi_done
+    imul ebx,ebx,FI_GROUP
+    mov edi,ebx
+    call g_try_malloc@PLT
+    test rax,rax
+    jz .Lfi_done
+    mov [rip+.Lfi_base],rax
+    lea rdx,[rax+rbx]
+    mov [rip+.Lfi_end],rdx
+    mov ecx,ebx
+    shr ecx,3
+    mov rbx,rax
+    mov rdi,rax
+    xor eax,eax
+    rep stosq
+    xor r12d,r12d
+    mov ebp,1
+    lea rax,[rsp+40]
+    mov [rsp+16],rax
+.Lfi_ch:
+    mov rax,[rsp]
+    cmp r12d,[rax+PA_LEN]
+    jae .Lfi_done
+    mov rax,[rax+PA_DATA]
+    mov rax,[rax+r12*8]
+    mov rax,[rax+C_BLOCKS]
+    mov [rsp+8],rax
+    xor r13d,r13d
+.Lfi_block:
+    mov rax,[rsp+8]
+    cmp r13d,[rax+PA_LEN]
+    jae .Lfi_next_ch
+    mov rax,[rax+PA_DATA]
+    mov r14,[rax+r13*8]
+    mov rdi,r14
+    mov rax,[rsp+16]
+    mov esi,[rax]
+    add qword ptr [rsp+16],4
+    xor edx,edx
+    call g_utf8_validate@PLT
+    test eax,eax
+    jz .Lfi_next
+    bsf rdx,rbp
+    shl edx,5
+    lea rdx,[rbx+rdx+FI_TABLE]
+    mov [rdx+16],r14
+    mov rax,[rsp]
+    mov rax,[rax+PA_DATA]
+    mov rax,[rax+r12*8]
+    mov [rdx+24],rax
+    mov [rdx],r12d
+    mov [rdx+4],r13d
+    mov rax,[rsp+16]
+    mov eax,[rax-4]
+    mov [rdx+8],eax
+    mov [rsp+24],rdx
+    /* Also use slot 2047 as a validity mask for short queries. This
+     * can only add false positives for trigrams hashing to that slot. */
+    or [rbx+FI_TABLE-8],rbp
+    lea r8,[r14+rax]
+    mov [rsp+32],r8
+    xor r15d,r15d
+    cmp eax,2
+    jb .Lfi_next
+    movabs r9,0x8080808080808080
+    test byte ptr [r14],0x80
+    jnz .Lfi_scalar
+    test byte ptr [r14+1],0x80
+    jz .Lfi_ascii_head
+    movzx r15d,byte ptr [r14]
+    or r15d,32
+    shl r15d,16
+    inc r14
+    jmp .Lfi_scalar
+.Lfi_ascii_head:
+    add r14,2
+    jmp .Lfi_run
+.p2align 4
+.Lfi_batch:
+    fi_ascii 0
+    fi_ascii 1
+    fi_ascii 2
+    fi_ascii 3
+    fi_ascii 4
+    fi_ascii 5
+    fi_ascii 6
+    fi_ascii 7
+    add r14,8
+.Lfi_run:
+    lea rax,[r14+8]
+    cmp rax,r8
+    ja .Lfi_tail
+    mov rax,[r14]
+    test rax,r9
+    jz .Lfi_batch
+.Lfi_tail:
+    /* Resuming a scalar window after at least two ASCII bytes. */
+    movzx r15d,word ptr [r14-2]
+    or r15d,0x2020
+    shl r15d,8
+.Lfi_scalar:
+    movzx eax,byte ptr [r14]
+    test al,al
+    js .Lfi_multi
+    jz .Lfi_next
+    inc r14
+    fi_hash r15d
+    or [rbx+rax*8],rbp
+    test byte ptr [r14-2],0x80
+    jnz .Lfi_scalar
+    jmp .Lfi_run
+.Lfi_multi:
+    mov rdi,r14
+    call .Lkey
+    /* Preserve the native Unicode matcher on a block with even one
+     * non-ASCII character folding to ASCII (e.g. Kelvin sign, long S). */
+    cmp eax,128
+    jae .Lfi_unicode
+    mov rdi,[rsp+24]
+    mov dword ptr [rdi+12],1
+.Lfi_unicode:
+    mov r14,rdx
+    mov r8,[rsp+32]
+    movabs r9,0x8080808080808080
+    fi_hash r15d
+    or [rbx+rax*8],rbp
+    jmp .Lfi_scalar
+.Lfi_next:
+    inc r13d
+    rol rbp,1
+    jnc .Lfi_block
+    add rbx,FI_GROUP
+    jmp .Lfi_block
+.Lfi_next_ch:
+    inc r12d
+    jmp .Lfi_ch
+.Lfi_too_big:
+    cmp dword ptr [rsp+24],0
+    je .Lfi_done
+    mov qword ptr [rip+.Lfi_book],0
+.Lfi_done:
+    add rsp,40+4*FI_MAX_BLOCKS
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+.Lfi_return:
+    ret
+
 /* scan(job, book, path). path == -1 skips building display strings when
  * recomputing navigation after opening a shelf match. Limit hints as well as
  * excerpts; a malicious, enormous title must not be duplicated 500 times. */
 .Lscan:
+    xor ecx,ecx
+.Lscan_with_index:
     test rsi,rsi
     jz .Lscan_ret
     push rbp
@@ -620,6 +1021,154 @@ matches:
     mov rbp,rsi                   /* book */
     mov [rsp+8],rdx               /* path, [rsp] reserved for pcre args */
     mov qword ptr [rsp],0
+    mov [rsp+40],rcx              /* zero denotes original scan */
+    /* Short ASCII literals on validated foreground blocks have a
+     * particularly simple exact test. OR 32 folds ASCII letters, and
+     * matches a space only against a space (no NUL inside a block).
+     * The index flags blocks with possible non-ASCII aliases. Without
+     * it exclude K and S, ICU 78's two such default simple fold keys.
+     * Use the end of the unused shelf buffer. Never apply to shelf jobs
+     * or to the independent rescan that verifies a chosen passage. */
+    test rdx,rdx
+    jnz .Lscan_plain
+    mov qword ptr [rsp+656],0
+    mov rdi,[rbx+J_TERM]
+    xor esi,esi
+.Llatin:
+    movzx eax,byte ptr [rdi+rsi]
+    test al,al
+    jz .Llatin_ready
+    or eax,32
+    cmp eax,32
+    je .Llatin_key
+    lea edx,[rax-'a']
+    cmp edx,25
+    ja .Lscan_mode
+    cmp eax,'k'
+    je .Llatin_alias
+    cmp eax,'s'
+    jne .Llatin_key
+.Llatin_alias:
+    mov dword ptr [rsp+660],1
+.Llatin_key:
+    cmp esi,16
+    jae .Lscan_mode
+    mov [rsp+704+rsi],al
+    inc esi
+    jmp .Llatin
+.Llatin_ready:
+    /* .Ltrim excludes empty terms. */
+    mov [rsp+656],esi
+    movzx edx,byte ptr [rsp+704]
+    imul edx,edx,0x1010101
+    movd xmm0,edx
+    pshufd xmm0,xmm0,0
+    movdqa [rsp+672],xmm0
+    movzx edx,byte ptr [rsp+703+rsi]
+    imul edx,edx,0x1010101
+    movd xmm0,edx
+    pshufd xmm0,xmm0,0
+    movdqa [rsp+688],xmm0
+.Lscan_mode:
+    test rcx,rcx
+    jz .Lscan_plain
+    cmp rbp,[rip+.Lfi_book]
+    jne .Lscan_plain
+    /* Use FIND's unused shelf hint buffer. Up to 16 trigrams; a cap
+     * bounds the work even on pasted passages. Only intersect necessary
+     * conditions. For <3 scalars scan all validated blocks. */
+    mov r14,[rbx+J_TERM]
+    mov r13d,-2
+    xor r15d,r15d
+.Lfi_term:
+    cmp byte ptr [r14],0
+    je .Lfi_ready
+    mov rdi,r14
+    call .Lkey
+    mov r14,rdx
+    fi_hash r15d
+    test r13d,r13d
+    js .Lfi_more
+    mov [rsp+48+r13*4],eax
+.Lfi_more:
+    inc r13d
+    cmp r13d,16
+    jl .Lfi_term
+.Lfi_ready:
+    test r13d,r13d
+    jg .Lfi_masks
+    mov dword ptr [rsp+48],2047
+    mov r13d,1
+.Lfi_masks:
+    mov [rsp+112],r13d
+    mov rdi,[rsp+40]
+    xor r8d,r8d
+.Lfi_intersect:
+    cmp rdi,[rip+.Lfi_end]
+    jae .Lfi_flush
+    mov edx,[rsp+112]
+    mov rax,-1
+.Lfi_and:
+    mov ecx,[rsp+44+rdx*4]
+    and rax,[rdi+rcx*8]
+    jz .Lfi_advance
+    dec edx
+    jnz .Lfi_and
+    /* Read a bounded batch in source order. Prefetch upcoming block
+     * heads while visiting masks. Never use this storage for shelf work. */
+.Lfi_pop:
+    bsf rcx,rax
+    lea rdx,[rax-1]
+    and rax,rdx
+    shl ecx,5
+    lea rcx,[rdi+rcx+FI_TABLE]
+    mov rdx,[rcx+16]
+    prefetcht0 [rdx]
+    mov [rsp+144+r8*8],rcx
+    inc r8d
+    cmp r8d,64
+    je .Lfi_pause
+    test rax,rax
+    jnz .Lfi_pop
+.Lfi_advance:
+    add rdi,FI_GROUP
+    jmp .Lfi_intersect
+.Lfi_flush:
+    test r8d,r8d
+    jz .Lscan_done
+    xor eax,eax
+.Lfi_pause:
+    mov [rsp+40],rdi
+    mov [rsp+120],rax
+    mov [rsp+128],r8d
+    xor ecx,ecx
+    jmp .Lfi_consume
+.Lfi_resume:
+    mov ecx,[rsp+132]
+    cmp ecx,[rsp+128]
+    jb .Lfi_consume
+    xor r8d,r8d
+    mov rax,[rsp+120]
+    test rax,rax
+    jnz .Lfi_pop
+    jmp .Lfi_advance
+.Lfi_consume:
+    mov rdx,[rsp+144+rcx*8]
+    inc ecx
+    mov [rsp+132],ecx
+    mov eax,[rdx+12]
+    mov [rsp+660],eax
+    mov r12d,[rdx]
+    mov r13d,[rdx+4]
+    mov eax,[rdx+8]
+    mov [rsp+32],rax
+    mov r14,[rdx+16]
+    mov rax,[rdx+24]
+    mov [rsp+16],rax
+    xor ecx,ecx
+    jmp .Lscan_match
+.Lscan_plain:
+    mov qword ptr [rsp+40],0
     xor r12d,r12d                 /* chapter */
 .Lscan_ch:
     mov rax,[rbp+B_CHS]
@@ -665,6 +1214,89 @@ matches:
     call .Llong_match
     jmp .Lcheck_match
 .Lshort_match:
+    cmp qword ptr [rsp+8],0
+    jne .Lstandard
+    cmp dword ptr [rsp+660],0
+    jne .Lstandard
+    mov esi,[rsp+656]
+    test esi,esi
+    jz .Lstandard
+    /* Last possible start. Each vector covers exactly 16 starts. */
+    mov r8,[rsp+32]
+    sub r8,rsi
+    jb .Lscan_next_block
+    cmp rcx,r8
+    ja .Lscan_next_block
+    mov edx,0x20202020
+    movd xmm4,edx
+    pshufd xmm4,xmm4,0
+    lea rdi,[r14+rsi-1]
+    mov r9,r8
+    sub r9,15
+    jb .Llatin_byte
+    cmp rcx,r9
+    ja .Llatin_byte
+.Llatin_vec:
+    movdqu xmm0,[r14+rcx]
+    movdqu xmm1,[rdi+rcx]
+    por xmm0,xmm4
+    por xmm1,xmm4
+    pcmpeqb xmm0,[rsp+672]
+    pcmpeqb xmm1,[rsp+688]
+    pand xmm0,xmm1
+    pmovmskb edx,xmm0
+    test edx,edx
+    jnz .Llatin_test
+    add rcx,16
+    cmp rcx,r9
+    jbe .Llatin_vec
+    cmp rcx,r8
+    ja .Lscan_next_block
+    /* Recheck the final group at the end of the range. It overlaps
+     * only previously rejected positions. */
+    mov rcx,r9
+    jmp .Llatin_vec
+.Llatin_test:
+    bsf edx,edx
+    add rcx,rdx
+    cmp esi,2
+    jbe .Llatin_hit
+    jmp .Llatin_inner
+.Llatin_byte:
+    mov al,[r14+rcx]
+    or al,32
+    cmp al,[rsp+704]
+    jne .Llatin_reject
+    mov al,[rdi+rcx]
+    or al,32
+    cmp al,[rsp+703+rsi]
+    jne .Llatin_reject
+    cmp esi,2
+    jbe .Llatin_hit
+.Llatin_inner:
+    lea r10,[r14+rcx]
+    lea edx,[rsi-1]
+.Llatin_loop:
+    dec edx
+    mov al,[r10+rdx]
+    or al,32
+    cmp al,[rsp+704+rdx]
+    jne .Llatin_reject
+    cmp edx,1
+    ja .Llatin_loop
+.Llatin_hit:
+    mov edx,ecx
+    add ecx,esi
+    jmp .Lrecord
+.Llatin_reject:
+    inc rcx
+    /* Signed comparison: r9 can be negative on short blocks. */
+    cmp rcx,r9
+    jle .Llatin_vec
+    cmp rcx,r8
+    jbe .Llatin_byte
+    jmp .Lscan_next_block
+.Lstandard:
     mov rdi,[rbx+J_RE]
     mov rsi,r14
     mov rdx,[rsp+32]
@@ -680,6 +1312,7 @@ matches:
     mov ecx,[rax+8]
     cmp ecx,edx
     jbe .Lscan_next_block
+.Lrecord:
     imul r15d,[rbx+J_COUNT],H_SIZE
     lea r15,[rbx+r15+J_RESULTS]
     mov [r15+P_CH],r12d
@@ -688,6 +1321,18 @@ matches:
     mov [r15+H_END],ecx
     cmp qword ptr [rsp+8],-1
     je .Lscan_publish
+    cmp qword ptr [rsp+8],0
+    jne .Lscan_show
+    /* Publish every position now. Only build strings for the first
+     * viewport: offscreen results get the same strings on first use. */
+    mov eax,[rbx+J_COUNT]
+    cmp eax,[rip+page_len]
+    jb .Lscan_show
+    pxor xmm0,xmm0
+    movdqu [r15+H_LABEL],xmm0
+    mov qword ptr [r15+H_PATH],0
+    jmp .Lscan_publish
+.Lscan_show:
     mov rdi,r14
     mov esi,[rsp+32]
     call .Lpreview
@@ -698,8 +1343,7 @@ matches:
     mov [r15+H_PATH],rax
     test rax,rax
     jnz .Lshelf_hint
-    mov esi,384
-    call g_strndup@PLT
+    call .Lshort_title
     jmp .Lscan_hint
 .Lshelf_hint:
     mov r8,rdi
@@ -725,6 +1369,9 @@ matches:
     cmp rcx,[rsp+32]
     jb .Lscan_match
 .Lscan_next_block:
+    mov rdi,[rsp+40]
+    test rdi,rdi
+    jnz .Lfi_resume
     inc r13d
     jmp .Lscan_block
 .Lscan_next_ch:
@@ -740,6 +1387,54 @@ matches:
     pop rbp
 .Lscan_ret:
     ret
+
+/* Avoid zero-padding short chapter titles to 384 bytes. */
+.Lshort_title:
+    push rdi
+    mov esi,384
+    call strnlen@PLT
+    pop rdi
+    mov esi,eax
+    jmp g_strndup@PLT
+
+/* FIND only, on main. While a result exists its immutable Book still
+ * owns the source block. No large rescans: 513 bytes after the match
+ * suffice to distinguish clipping at 512 from the real end of a block. */
+.globl fast_find_label
+.hidden fast_find_label
+.type fast_find_label,@function
+fast_find_label:
+    push rbx
+    push r12
+    push r13
+    mov rbx,rdi
+    mov rax,[rip+book]
+    mov rax,[rax+B_CHS]
+    mov rax,[rax+PA_DATA]
+    mov ecx,[rbx+O_POS+P_CH]
+    mov r12,[rax+rcx*8]
+    mov rax,[r12+C_BLOCKS]
+    mov rax,[rax+PA_DATA]
+    mov ecx,[rbx+O_POS+P_BLOCK]
+    mov r13,[rax+rcx*8]
+    mov edi,[rbx+O_POS+P_OFF]
+    add rdi,r13
+    mov esi,513
+    call strnlen@PLT
+    mov edx,[rbx+O_POS+P_OFF]
+    lea esi,[rax+rdx]
+    mov rdi,r13
+    call .Lpreview
+    mov [rbx+O_LABEL],rax
+    mov rdi,[r12+C_TITLE]
+    call .Lshort_title
+    mov [rbx+O_HINT],rax
+    mov rdi,rax
+    pop r13
+    pop r12
+    pop rbx
+    jmp .Lfix_tail
+.size fast_find_label,.-fast_find_label
 
 /* A single worker, one book at a time. No terminal, UI, db, Volume or
  * active Book pointers. Cancellation also checked inside the text scan. */
@@ -970,19 +1665,48 @@ search_edit:
     call .Lcancel
     call choices_clear@PLT
     lea rdi,[rip+edit]
-    call .Lprepare
+    call .Lprepare_edit
     mov rbx,rax
     cmp dword ptr [rip+panel],ALLFIND
     je .Ledit_shelf
-    lea rsi,[rip+.Lfind_prompt]
     test rbx,rbx
-    jz .Ledit_prompt
+    jnz .Ledit_find
+    cmp byte ptr [rip+edit],0
+    jne .Ledit_find_prompt
+    call .Lfi_build
+.Ledit_find_prompt:
+    lea rsi,[rip+.Lfind_prompt]
+    jmp .Ledit_prompt
+.Ledit_find:
     mov rdi,rbx
     mov rsi,[rip+book]
     xor edx,edx
-    call .Lscan
-    mov rdi,rbx
-    call .Lpublish
+    mov rcx,[rip+.Lfi_base]
+    call .Lscan_with_index
+    /* Transfer any eagerly formatted labels, plus all coordinates. */
+    push r12
+    push r13
+    lea r12,[rbx+J_RESULTS]
+    mov r13d,[rbx+J_COUNT]
+    test r13d,r13d
+    jz .Ledit_done
+.Ledit_transfer:
+    mov edi,O_SIZE
+    call g_malloc0@PLT
+    movdqu xmm0,[r12+H_LABEL]
+    movdqu xmm1,[r12]
+    movdqu [rax+O_LABEL],xmm0
+    movdqu [rax+O_POS],xmm1
+    mov rdi,[rip+choices]
+    mov rsi,rax
+    call g_ptr_array_add@PLT
+    add r12,H_SIZE
+    dec r13d
+    jnz .Ledit_transfer
+    mov dword ptr [rbx+J_COUNT],0
+.Ledit_done:
+    pop r13
+    pop r12
     mov rdi,rbx
     call .Ljob_free
     xor edi,edi
@@ -1103,6 +1827,7 @@ search_tick:
 search_clear:
     sub rsp,8
     call .Lcancel
+    call .Lfi_drop
     mov byte ptr [rip+search_info],0
     mov byte ptr [rip+search_caption],0
     pxor xmm0,xmm0

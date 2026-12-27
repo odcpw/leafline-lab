@@ -272,9 +272,9 @@ rsvg_handle_set_dpi:
 .type rsvg_handle_render_document,@function
 rsvg_handle_render_document:
  xor ecx,ecx
-.globl next_svg_render
-.hidden next_svg_render
-next_svg_render:
+.globl reader_svg_render
+.hidden reader_svg_render
+reader_svg_render:
  mov r9,rcx
  test rdi,rdi
  jz .Lbad

@@ -326,6 +326,29 @@ data_image:
      * properly bound attributes arrive with local name "href". */
     or dword ptr [rbx+SV_CHANGE],2
 .Lsvg_link:
+    /* For a single text child xmlNodeGetContent returns a copy of this
+     * exact string. A leading data:image/ or # is invariant to chomp;
+     * no need to materialize a second, possibly multi-MiB string just
+     * to decide to leave the original attribute intact. Other references
+     * keep the original normalization and removal/localization logic. */
+    mov rax,[r13+X_CHILD]
+    test rax,rax
+    jz .Lsvg_copy
+    cmp qword ptr [rax+X_NEXT],0
+    jne .Lsvg_copy
+    cmp dword ptr [rax+X_TYPE],3
+    jne .Lsvg_copy
+    mov rdi,[rax+80]                /* xmlNode.content */
+    test rdi,rdi
+    jz .Lsvg_copy
+    cmp byte ptr [rdi],'#'
+    je .Lsvg_next_attr
+    lea rsi,[rip+.Ldata]
+    mov edx,11
+    call g_ascii_strncasecmp@PLT
+    test eax,eax
+    jz .Lsvg_next_attr
+.Lsvg_copy:
     mov rdi,r13
     call xmlNodeGetContent@PLT
     test rax,rax
@@ -437,6 +460,18 @@ data_image:
 svg_localize:
     xor ecx,ecx
 .Llocalize:
+    xor r8d,r8d
+    jmp .Llocal_common
+
+/* (book, member, bytes, owned_doc). Same quota-free path as svg_localize;
+ * the package reader has already parsed the document with markup_document. */
+.globl fast_localize_owned
+.hidden fast_localize_owned
+.type fast_localize_owned,@function
+fast_localize_owned:
+    mov r8,rcx
+    xor ecx,ecx
+.Llocal_common:
     frame SV_SIZE
     mov [rsp+SV_QUOTA],rcx
     mov [rsp+SV_BOOK],rdi
@@ -445,12 +480,16 @@ svg_localize:
     mov qword ptr [rsp+SV_LEFT],IMG_LIMIT
     mov rbx,rdx
     xor r15d,r15d
+    mov r12,r8
+    test r8,r8
+    jnz .Llocal_dom
     mov rdi,rbx
     xor esi,esi
     call markup_document
     mov r12,rax
     test rax,rax
     jz .Llocal_done
+.Llocal_dom:
     mov rdi,r12
     call xmlDocGetRootElement@PLT
     mov r13,rax
