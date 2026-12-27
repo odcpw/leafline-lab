@@ -14,7 +14,7 @@ Run `./leafline rank` to recalculate the [published ranking](../README.md) from 
 
 The [ranking code](ranking.py) adds the five response times in each round, then takes the median of those totals. Each task runs once. The pictures have a big influence because they move more data. Use the individual columns for a different reading mix. Compilation, memory and the 100-book check are separate.
 
-**vs fastest** compares each median total with the shortest median total. **vs general** compares it with the general build in the same language. Both use the unrounded times. A change of −20% means the suite took 80 ms where its baseline took 100 ms. For variation across rounds, see the [paired changes](../results/measurements.md#how-often-did-the-second-build-win) and [both blocks](../results/measurements.md#reading-times-by-block).
+**vs fastest** compares each median total with the shortest median total. **vs general** compares it with the general build in the same language. Both use the unrounded times. A change of −20% means the suite took 80 ms where its baseline took 100 ms. For variation across rounds, see the [paired changes](../results/measurements.md#how-often-did-the-second-build-win) and [all four blocks](../results/measurements.md#reading-times-by-block).
 
 ## Run it locally
 
